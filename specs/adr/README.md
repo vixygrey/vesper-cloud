@@ -21,8 +21,9 @@ Each record captures one decision: the context, what was chosen, what was reject
 | [0015](0015-git-synced-secret-manager.md) | A Git-synced secret manager replaces Vaultwarden | — | Accepted |
 | [0016](0016-split-horizon-dns-for-admin-access.md) | Split-horizon DNS gates admin access to the VPN | — | Accepted |
 | [0017](0017-pinned-image-digests-via-renovate.md) | Pin exact container versions and SHA256 digests updated via Renovate PRs | — | Accepted |
+| [0018](0018-rust-tooling.md) | Prefer mature Rust components; adopt rustic and a Rust host agent; gate Ferron and youki | — | Accepted |
 
-Decision IDs refer to [`OVERVIEW.md` §18](../../OVERVIEW.md#18-decisions). ADR-0015 through ADR-0017 record decisions made outside the D-list: the Vaultwarden replacement, split-horizon DNS, and digest-pinned image updates via Renovate.
+Decision IDs refer to [`OVERVIEW.md` §18](../../OVERVIEW.md#18-decisions). ADR-0015 through ADR-0018 record decisions made outside the D-list: the Vaultwarden replacement, split-horizon DNS, digest-pinned image updates via Renovate, and the Rust tooling policy.
 
 ## Template
 
