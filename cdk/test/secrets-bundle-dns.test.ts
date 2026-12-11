@@ -97,9 +97,18 @@ describe('SecretsConstruct, ConfigBundleConstruct, and DnsMailConstruct', () => 
     template.hasResourceProperties('AWS::SSM::Parameter', {
       Name: SSM_CONFIG_PATHS.hostEnv,
       Type: 'String',
-      Value: Match.stringLikeRegexp(
-        'DOMAIN_NAME=example\\.com[\\s\\S]*BUCKET_PREFIX=vg-000000[\\s\\S]*HOSTED_ZONE_ID=Z00000000000000000000[\\s\\S]*SERVICE_HOSTNAMES=mail,git,files,photos,photos-api,albums,ntfy,rss,links,autoconfig',
-      ),
+      Value: {
+        'Fn::Join': [
+          '',
+          [
+            Match.stringLikeRegexp(
+              'DOMAIN_NAME=example\\.com[\\s\\S]*BUCKET_PREFIX=vg-000000[\\s\\S]*HOSTED_ZONE_ID=Z00000000000000000000[\\s\\S]*SERVICE_HOSTNAMES=mail,git,files,photos,photos-api,albums,ntfy,rss,links,autoconfig[\\s\\S]*SRV_VOLUME_ID=$',
+            ),
+            { Ref: Match.stringLikeRegexp('^ComputeSrvDataVolume') },
+            '\n',
+          ],
+        ],
+      },
     });
   });
 
