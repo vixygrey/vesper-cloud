@@ -2,6 +2,8 @@
 # Security, Privacy & Environment-Specific Configuration (NEVER COMMIT)
 # =============================================================================
 cdk/config.json
+cdk/config.*.json
+!cdk/config.example.json
 cdk/cdk.context.json
 cdk.context.json
 *.local.json

@@ -1,11 +1,9 @@
-# selfhost-gateway
+# vixygrey-server
 
-**A single-host, infrastructure-as-code replacement for commercial cloud services, running on AWS.**
-It covers mail, calendar, contacts, files, photos, Git, passwords, push notifications, RSS, bookmarks, private DNS and a VPN on one hardened Graviton instance, all provisioned with AWS CDK (TypeScript) and run as Podman Quadlets.
+**Self-hosted personal cloud and privacy gateway on AWS Graviton, provisioned with CDK and Podman Quadlets.**
+It covers mail, calendar, contacts, files, photos, Git, passwords, push notifications, RSS, bookmarks, private DNS, and a VPN on one hardened Graviton instance, provisioned with AWS CDK (TypeScript) and run exclusively as rootful Podman Quadlets.
 
-> ⚠️ **Status: design phase.** The architecture is in [`OVERVIEW.md`](./OVERVIEW.md). The code layout below is the target, not the current state.
->
-> *`selfhost-gateway` is a working name.*
+> **Status: specification phase complete, moving into CI and Phase 1 implementation.** Normative specifications live in [`specs/design.md`](./specs/design.md), [`specs/requirements.md`](./specs/requirements.md), [`specs/tasks.md`](./specs/tasks.md), and [`specs/adr/`](./specs/adr/README.md). High-level architecture narrative is in [`OVERVIEW.md`](./OVERVIEW.md).
 
 ---
 
@@ -36,10 +34,10 @@ See [`OVERVIEW.md §3`](./OVERVIEW.md#3-architecture-at-a-glance) for the diagra
 ```
 cdk/        AWS CDK app (networking, storage, compute, dns-mail, secrets, monitoring, budgets)
 host/       Config bundle shipped to the instance: bootstrap.sh, Quadlets, app configs, nftables, timers
-clients/    Desktop and mobile client configuration examples
-scripts/    Key generation, SSM secret seeding, post-deploy verification
-specs/      Architecture decision records (ADRs)
-docs/       Runbooks (deploy, SES production access, restore, upgrades, secret rotation)
+clients/    Desktop and mobile protocol reference examples (real WireGuard configs live in gitignored `.secrets/clients/`)
+scripts/    Key generation, SSM secret seeding, host deploy, privacy checks, post-deploy verification
+specs/      Normative requirements, technical design, phased tasks, and ADRs (`ADR-0001`–`ADR-0017`)
+docs/       Runbooks (deploy, SES production access, restore, instance replacement, lost device, upgrades, secret rotation)
 ```
 
 ## Prerequisites
@@ -55,27 +53,28 @@ docs/       Runbooks (deploy, SES production access, restore, upgrades, secret r
 > These steps describe the intended workflow; they will run once the implementation lands.
 
 ```bash
-# 1. Configure
-cp cdk/config.example.json cdk/config.json   # domainName, awsRegion=us-west-2, sesRegion, replicaRegion=us-east-2, alertEmail, vpnPeers, bedrockRegions
+# 1. Configure (copy sanitized example; cdk/config.json is gitignored)
+cp cdk/config.example.json cdk/config.json   # accountId, domainName, bucketPrefix, awsRegion=us-west-2, replicaRegion=us-east-2, alertEmail, serviceHostnames, vpnPeers, bedrockRegions
 
-# 2. Generate keys and seed secrets (stored as SSM SecureStrings, never in git)
+# 2. Generate keys into .secrets/ and seed SSM SecureStrings under /vixygrey-server/*
 ./scripts/gen-wireguard.sh
 ./scripts/seed-secrets.sh
 
-# 3. Deploy
-cd cdk && npm ci && npx cdk deploy --all     # main stack (us-west-2) + photo replica stack (us-east-2)
+# 3. Deploy stacks (us-west-2 main stack + us-east-2 photo replica stack)
+cd cdk && npm ci && npx cdk deploy --all
 
 # 4. Manual one-time steps (see docs/runbooks/deploy.md)
+#    - Initialize restic repository (one-time restic init)
+#    - Verify AWS AI Cost Budget (covering Anthropic Bedrock Marketplace spend)
 #    - SES production access request
-#    - SES SMTP credentials for Stalwart (if not automated)
 #    - Bedrock model access / Anthropic first-use form
-#    - Create app admin accounts, then disable signups
+#    - Lock signups and configure secrets repo deploy keys + branch protection
 
 # 5. Connect a WireGuard peer, then verify
 ./scripts/verify.sh
 ```
 
-Config changes under `host/` deploy with `cdk deploy` plus a re-run of `bootstrap.sh`; the instance isn't replaced.
+Config changes under `host/` deploy via `./scripts/deploy-host.sh` (`cdk deploy` updates the SSM bundle URI, then SSM Run Command runs `bootstrap.sh`); UserData stays constant so the instance isn't replaced.
 
 ## Security model (summary)
 
@@ -84,7 +83,7 @@ Config changes under `host/` deploy with `cdk deploy` plus a re-run of `bootstra
 - **No long-lived AWS keys** on the server except two documented, single-purpose IAM users (SES SMTP and possibly Ente S3), whose secrets live in SSM.
 - **Passwords never touch the server in plaintext:** your secret manager encrypts on each device and syncs ciphertext through a private Forgejo repo.
 - **Backups can't be purged from the host:** buckets are versioned, and the instance role is explicitly denied version deletion.
-- **Updates:** unattended OS security updates with a scheduled reboot window; container patch updates within pinned major versions; major upgrades by hand.
+- **Updates:** unattended OS security updates with a 05:30 UTC reboot window; container images pinned to exact versions plus SHA256 digests and updated via Renovate Pull Requests (ADR-0017; `podman-auto-update` disabled).
 
 Details: [`OVERVIEW.md §5, §8`](./OVERVIEW.md#5-network--access-model).
 
@@ -103,13 +102,13 @@ Roughly **$45–50/month** at us-west-2 on-demand prices for the base stack, plu
 
 ## Roadmap
 
-- [x] **Phase 0a:** Decisions D1–D14 settled ([`OVERVIEW.md §18`](./OVERVIEW.md#18-decisions))
-- [x] **Phase 0b:** ADRs written ([`specs/adr/`](./specs/adr/README.md))
-- [ ] **Phase 1:** CDK stack plus host bootstrap; WireGuard, Blocky, Caddy, Forgejo (secrets sync), ntfy
-- [ ] **Phase 2:** Stalwart + SES, DNS/mail authentication, SES production access
-- [ ] **Phase 3:** SFTPGo, FreshRSS, Linkding, Syncthing
-- [ ] **Phase 4:** Ente (museum, web, Postgres) on S3
-- [ ] **Phase 5:** Backups, alarms, restore drill, `verify.sh` green
+- [x] **Phase 0:** Decisions D1–D14 settled, ADRs (`ADR-0001`–`ADR-0017`), `requirements.md`, `design.md`, and `tasks.md` written ([`specs/`](./specs/adr/README.md))
+- [ ] **Phase 0.5:** GitHub Actions CI (`gitleaks`, privacy check, `shellcheck`, `nft`, `caddy validate`, Podman `quadlet -dryrun`, CDK tests), pre-commit hooks, and Renovate
+- [ ] **Phase 1:** CDK core + Route 53 A records, host bootstrap, WireGuard, Blocky, Caddy, Forgejo rootless (secrets sync), ntfy 2.x, Phase-1 Forgejo restic backup
+- [ ] **Phase 2:** Stalwart 1.x + SES, mail DNS authentication, SES production access
+- [ ] **Phase 3:** SFTPGo, FreshRSS, Linkding, Syncthing 2.x
+- [ ] **Phase 4:** Ente (`ghcr.io/ente/{server,web}`, Postgres) on S3
+- [ ] **Phase 5:** Health timers, runbooks, `verify.sh` green, and mandatory go-live bare-metal restore drill
 - [ ] **Later:** home exit node (residential egress for roaming devices), MTA-STS/TLS-RPT, Forgejo Actions runner off-host, optional IPv6
 
 ## Non-goals

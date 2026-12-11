@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Each record captures one decision: the context, what was chosen, what was rejected and why, and what follows from it. Records are immutable once accepted. To change a decision, add a new ADR that supersedes the old one and update the old one's status to `Superseded by ADR-NNNN`.
+Each record captures one decision: the context, what was chosen, what was rejected and why, and what follows from it. Records are immutable once accepted, with one narrow exception: a dated `## Outcome` addendum section may be appended to record empirical test results anticipated by the decision (such as ADR-0003). To change a decision, add a new ADR that supersedes the old one and update the old one's status to `Superseded by ADR-NNNN`.
 
 | ADR | Title | Decision ID | Status |
 |---|---|---|---|
@@ -20,8 +20,9 @@ Each record captures one decision: the context, what was chosen, what was reject
 | [0014](0014-public-key-only-secrets-sync.md) | Secrets sync over public SSH with key-only authentication | D14 | Accepted |
 | [0015](0015-git-synced-secret-manager.md) | A Git-synced secret manager replaces Vaultwarden | — | Accepted |
 | [0016](0016-split-horizon-dns-for-admin-access.md) | Split-horizon DNS gates admin access to the VPN | — | Accepted |
+| [0017](0017-pinned-image-digests-via-renovate.md) | Pin exact container versions and SHA256 digests updated via Renovate PRs | — | Accepted |
 
-Decision IDs refer to [`OVERVIEW.md` §18](../../OVERVIEW.md#18-decisions). ADR-0015 and ADR-0016 record decisions made outside the D-list: the Vaultwarden replacement and the split-horizon DNS fix.
+Decision IDs refer to [`OVERVIEW.md` §18](../../OVERVIEW.md#18-decisions). ADR-0015 through ADR-0017 record decisions made outside the D-list: the Vaultwarden replacement, split-horizon DNS, and digest-pinned image updates via Renovate.
 
 ## Template
 
