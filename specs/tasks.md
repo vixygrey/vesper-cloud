@@ -225,7 +225,7 @@ flowchart LR
     - Replace `restic-backup.{service,timer}` with tool-neutral `backup.{service,timer}` and migrate `notify-ntfy@.service` to `vixygrey-agent notify`.
   - **Verification:** `rustic` snapshot listed by `restic snapshots` and passes `restic check --read-data-subset=5%`.
 
-- [ ] **T2.5.5: Execute Gated Ferron Reverse Proxy PoC (10 Pass Criteria & Caddy Fallback Preservation)** (`#43`)
+- [x] **T2.5.5: Execute Gated Ferron Reverse Proxy PoC (10 Pass Criteria & Caddy Fallback Preservation)** (`#43`)
   - **Files:** `specs/adr/0018-rust-tooling.md` (and if PoC passes: `host/quadlets/ferron.container`, `host/config/ferron/ferron.kdl.tmpl`, `.github/workflows/ci.yml`)
   - **Traces:** `FR-NET-004`, `NFR-PRIV-001`, `NFR-RES-001`; SDS §4.3, Appendix A; ADR-0018
   - **Work:**
