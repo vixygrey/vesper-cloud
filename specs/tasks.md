@@ -143,7 +143,7 @@ flowchart LR
 
 ### 1.3 Phase 1 Services and Phase-1 Forgejo Backup Gate
 
-- [ ] **T1.9: Implement Podman Network, Blocky, and Caddy Quadlets (Exact Digests)** (`#12`)
+- [x] **T1.9: Implement Podman Network, Blocky, and Caddy Quadlets (Exact Digests)** (`#12`)
   - **Files:** `host/quadlets/selfhosted.network`, `host/quadlets/blocky.container`, `host/config/blocky/config.yml.tmpl`, `host/quadlets/caddy.container`, `host/config/caddy/Caddyfile.tmpl`
   - **Traces:** `FR-NET-003`, `FR-NET-004`, `NFR-SEC-003`, `NFR-PRIV-001`; SDS §4.1, §4.2, §4.3; ADR-0016, ADR-0017
   - **Work:**
