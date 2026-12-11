@@ -1,10 +1,10 @@
-import * as cdk from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { loadConfig } from '../lib/props';
 import { SelfhostStack } from '../lib/selfhost-stack';
+import { createTestApp } from './test-helpers';
 
 function synthMainTemplate(): Template {
-  const app = new cdk.App();
+  const app = createTestApp();
   const config = loadConfig('config.example.json');
   const stack = new SelfhostStack(app, 'VixygreyServerStack', {
     env: { account: config.accountId, region: config.awsRegion },
@@ -12,7 +12,6 @@ function synthMainTemplate(): Template {
   });
   return Template.fromStack(stack);
 }
-
 describe('NetworkingConstruct', () => {
   const template = synthMainTemplate();
 

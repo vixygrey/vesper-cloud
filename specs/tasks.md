@@ -91,7 +91,7 @@ flowchart LR
     - Configure CORS on `${bucketPrefix}-ente-photos` and S3 CRR using an `s3.amazonaws.com` service role with `DeleteMarkerReplication: Disabled`.
   - **Verification:** CDK Jest assertions for bucket prefix naming, encryption, versioning, lifecycle, CORS, and disabled delete-marker replication.
 
-- [ ] **T1.4: Implement `SecretsConstruct`, `ConfigBundleConstruct`, and Phase-1 Public `A` Records** (`#7`)
+- [x] **T1.4: Implement `SecretsConstruct`, `ConfigBundleConstruct`, and Phase-1 Public `A` Records** (`#7`)
   - **Files:** `cdk/lib/constructs/secrets.ts`, `cdk/lib/constructs/config-bundle.ts`, `cdk/lib/constructs/dns-mail.ts`
   - **Traces:** `FR-INFRA-005`, `FR-NET-003`, `NFR-SEC-001`; SDS §2.5, §2.6, §2.8
   - **Work:**

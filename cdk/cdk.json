@@ -24,6 +24,10 @@
       "us-west-2a",
       "us-west-2b",
       "us-west-2c"
-    ]
+    ],
+    "hosted-zone:account=123456789012:domainName=example.com:region=us-west-2": {
+      "Id": "/hostedzone/Z00000000000000000000",
+      "Name": "example.com."
+    }
   }
 }
