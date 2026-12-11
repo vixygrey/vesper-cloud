@@ -1,6 +1,7 @@
 { lib, pkgs, ... }:
 {
   imports = [
+    ./site.nix
     ./hardware-ec2.nix
     ./users.nix
     ./firewall.nix
@@ -8,6 +9,12 @@
     ./secrets.nix
     ./theme.nix
     ./digest.nix
+    ./backup.nix
+    ./services/blocky.nix
+    ./services/caddy.nix
+    ./services/soft-serve.nix
+    ./services/ntfy.nix
+    ./services/stalwart.nix
   ];
   networking.hostName = lib.mkForce "vesperine";
   time.timeZone = "UTC";
