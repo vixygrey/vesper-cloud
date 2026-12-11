@@ -130,7 +130,7 @@ flowchart LR
     - `scripts/deploy-host.sh`: runs `cdk deploy` and triggers SSM `SendCommand` to pull `/vixygrey-server/bundle/s3-uri` and run `bootstrap.sh` without instance replacement.
   - **Verification:** `shellcheck` and `shfmt -d` pass on all scripts.
 
-- [ ] **T1.8: Implement Host OS Hardening, Chrony, Journald Privacy Cap, `nftables`, SSH Drop-in, and `bootstrap.sh`** (`#11`)
+- [x] **T1.8: Implement Host OS Hardening, Chrony, Journald Privacy Cap, `nftables`, SSH Drop-in, and `bootstrap.sh`** (`#11`)
   - **Files:** `host/bootstrap.sh`, `host/nftables/selfhost.nft.tmpl`, `host/sysctl/99-vixygrey-server.conf`, `host/ssh/sshd_config.d/10-vixygrey-server.conf`, `host/wireguard/wg0.conf.tmpl`
   - **Traces:** `FR-INFRA-004`, `FR-INFRA-005`, `FR-NET-001`, `FR-NET-002`, `NFR-PRIV-001`, `NFR-RES-001`, `NFR-OPS-001`, `NFR-OPS-004`; SDS §3.1, §3.2, §3.3
   - **Work:**
