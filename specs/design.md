@@ -1,7 +1,7 @@
 # System Design Specification (SDS)
 
 - **Project:** `vixygrey-server`
-- **Status:** Baseline (Rev 3 + Design Review Remediation)
+- **Status:** Baseline (Rev 3 + Design Review Remediation + ADR-0018 Rust Tooling)
 - **Target Region:** `us-west-2` (primary), `us-east-2` (photo replica)
 - **Precedence:** Normative for implementation (see [`AGENTS.md`](../AGENTS.md) §5)
 - **Container Runtime:** Rootful **Podman 4.9** systemd Quadlets on Ubuntu 24.04 LTS (never Docker)
@@ -218,9 +218,8 @@ All secrets live outside CDK as `SecureString` parameters created by `scripts/se
 ### 2.6 `ConfigBundleConstruct` (`cdk/lib/constructs/config-bundle.ts`)
 
 - Packages `host/` as an `s3_assets.Asset` and grants read to `EC2-VixygreyServer-Role`.
-- Writes `s3://${asset.s3BucketName}/${asset.s3ObjectKey}` to SSM `StringParameter` `/vixygrey-server/bundle/s3-uri` and writes non-secret host metadata (including `SRV_VOLUME_ID` and `SERVICE_HOSTNAMES`) to `/vixygrey-server/config/host-env`.
-- **Non-replacing config deploys:** Because UserData never interpolates `asset.s3ObjectKey` or `asset.assetHash`, edits under `host/` never modify the LaunchTemplate or replace the EC2 instance. An optional `AwsCustomResource` (or operator command `scripts/deploy-host.sh`) invokes `ssm:SendCommand` (`AWS-RunShellScript`) on the running instance to pull `/vixygrey-server/bundle/s3-uri` and run `/opt/vixygrey-server/host/bootstrap.sh`.
-
+- Writes `s3://${asset.s3BucketName}/${asset.s3ObjectKey}` to SSM `StringParameter` `/vixygrey-server/bundle/s3-uri`, its archive SHA-256 digest to `/vixygrey-server/bundle/sha256`, and non-secret host metadata (including `SRV_VOLUME_ID` and `SERVICE_HOSTNAMES`) to `/vixygrey-server/config/host-env`.
+- **Non-replacing config deploys:** Because UserData never interpolates `asset.s3ObjectKey` or `asset.assetHash`, edits under `host/` never modify the LaunchTemplate or replace the EC2 instance. An `AwsCustomResource` (or `scripts/deploy-host.sh`) invokes `ssm:SendCommand` (`AWS-RunShellScript`) on the running instance to run `vixygrey-agent bundle fetch` and `/opt/vixygrey-server/host/bootstrap.sh`.
 ### 2.7 `ComputeConstruct` (`cdk/lib/constructs/compute.ts`)
 
 #### IAM Instance Role (`EC2-VixygreyServer-Role`)
@@ -247,36 +246,28 @@ All secrets live outside CDK as `SecureString` parameters created by `scripts/se
 
 #### Launch Template, Instance, `/srv` Volume, and Constant UserData
 
-- **Launch Template:** `t4g.medium`, Ubuntu 24.04 ARM64 SSM AMI, `requireImdsv2: true`, `httpPutResponseHopLimit: 2`, `creditSpecification: UNLIMITED`, encrypted 20 GB `gp3` root volume (`/dev/sda1`, `deleteOnTermination: true`).
-- **Standalone `/srv` Data Volume (`ec2.Volume` + `ec2.CfnVolumeAttachment`):** 40 GB `gp3`, encrypted, `RemovalPolicy.RETAIN`, tagged `Name: vixygrey-server-srv` and `DlmSnapshot: daily`, attached at `/dev/sdf`. Its volume ID (`vol-...`) is exported into `/vixygrey-server/config/host-env` so `bootstrap.sh` resolves `/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol<id-without-hyphen>` deterministically.
-- **Constant UserData Loader (`< 2 KB`, never changes across `host/` edits):**
+- **Launch Template:** `t4g.medium`, Ubuntu 24.04 ARM64 SSM AMI, `requireImdsv2: true`, `httpPutResponseHopLimit: 2`, `instanceMetadataTags: 'enabled'` (so UserData reads `VixygreyAgentUrl` and `VixygreyAgentSha256` via IMDSv2 without replacing the instance when the agent updates), `creditSpecification: UNLIMITED`, encrypted 20 GB `gp3` root volume (`/dev/sda1`, `deleteOnTermination: true`).
+- **Instance Tags for Agent Delivery:** CDK attaches `VixygreyAgentUrl` and `VixygreyAgentSha256` pointing to the pinned `aarch64-unknown-linux-musl` GitHub release of `vixygrey-agent`. Changing these tags updates EC2 tags in place with zero instance replacement.
+- **Standalone `/srv` Data Volume (`ec2.Volume` + `ec2.CfnVolumeAttachment`):** 40 GB `gp3`, encrypted, `RemovalPolicy.RETAIN`, tagged `Name: vixygrey-server-srv` and `DlmSnapshot: daily`, attached at `/dev/sdf`. Its volume ID (`vol-...`) is exported into `/vixygrey-server/config/host-env` so `vixygrey-agent host facts` resolves `/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol<id-without-hyphen>` deterministically.
+- **Constant UserData Loader (`< 2 KB`, zero AWS CLI, never changes across `host/` edits or agent bumps):**
   ```bash
   #!/usr/bin/env bash
   set -euo pipefail
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq unzip jq curl gnupg ca-certificates
-
-  # Install AWS CLI v2 ARM64 with official PGP signature verification
-  if ! command -v aws >/dev/null 2>&1; then
-    AWS_CLI_GPG_FPR="FB5DB77FD5C118B80511ADA8A6310ACC4672475C"
-    curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip" -o /tmp/awscliv2.zip
-    curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip.sig" -o /tmp/awscliv2.zip.sig
-    gpg --batch --keyserver hkps://keys.openpgp.org --recv-keys "${AWS_CLI_GPG_FPR}" \
-      || gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "${AWS_CLI_GPG_FPR}"
-    gpg --batch --verify /tmp/awscliv2.zip.sig /tmp/awscliv2.zip
-    unzip -q -o /tmp/awscliv2.zip -d /tmp
-    /tmp/aws/install --update
-    rm -rf /tmp/aws /tmp/awscliv2.zip /tmp/awscliv2.zip.sig
-  fi
+  apt-get install -y -qq curl ca-certificates
 
   IMDS_TOKEN="$(curl -fsS -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")"
-  AWS_REGION="$(curl -fsS -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" http://169.254.169.254/latest/meta-data/placement/region)"
+  AGENT_URL="$(curl -fsS -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" http://169.254.169.254/latest/meta-data/tags/instance/VixygreyAgentUrl)"
+  AGENT_SHA="$(curl -fsS -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" http://169.254.169.254/latest/meta-data/tags/instance/VixygreyAgentSha256)"
 
-  BUNDLE_URI="$(aws ssm get-parameter --region "${AWS_REGION}" --name /vixygrey-server/bundle/s3-uri --query 'Parameter.Value' --output text)"
-  mkdir -p /opt/vixygrey-server/host
-  aws s3 cp "${BUNDLE_URI}" /opt/vixygrey-server/bundle.zip --region "${AWS_REGION}"
-  unzip -q -o /opt/vixygrey-server/bundle.zip -d /opt/vixygrey-server/host
+  TMP_AGENT="$(mktemp /tmp/vixygrey-agent.XXXXXX)"
+  curl -fsSL "${AGENT_URL}" -o "${TMP_AGENT}"
+  printf '%s  %s\n' "${AGENT_SHA}" "${TMP_AGENT}" | sha256sum -c -
+  install -m 0755 -o root -g root "${TMP_AGENT}" /usr/local/bin/vixygrey-agent
+  rm -f "${TMP_AGENT}"
+
+  /usr/local/bin/vixygrey-agent bundle fetch
   chmod +x /opt/vixygrey-server/host/bootstrap.sh
   /opt/vixygrey-server/host/bootstrap.sh
   ```
@@ -315,10 +306,11 @@ All secrets live outside CDK as `SecureString` parameters created by `scripts/se
 
 ### 3.1 Idempotent Bootstrap Pipeline (`host/bootstrap.sh`)
 
-`bootstrap.sh` fetches `/vixygrey-server/config/host-env` from SSM, resolves the primary uplink interface (`ip -o -4 route show to default | awk '{print $5; exit}'`) and primary ENI private IP (`IMDSv2 local-ipv4`), writes `/etc/vixygrey-server/host.env`, and executes 10 idempotent stages:
+`bootstrap.sh` invokes `/usr/local/bin/vixygrey-agent host facts` and `/usr/local/bin/vixygrey-agent secrets render` for all AWS API, metadata, and strict template-rendering work, keeping bash solely for OS orchestration across 10 idempotent stages (zero AWS CLI or `envsubst` required):
 
-1. **Stage 1: Packages & Time Sync (Chrony)**
-   - Installs `podman`, `uidmap`, `slirp4netns`, `aardvark-dns`, `netavark`, `wireguard-tools`, `nftables`, `restic`, `sqlite3`, `zstd`, `jq`, `gettext-base`, `chrony`, `unattended-upgrades`, `apt-listchanges`.
+1. **Stage 1: Packages, Binary Manifest, & Time Sync (Chrony)**
+   - Installs `podman`, `uidmap`, `slirp4netns`, `aardvark-dns`, `netavark`, `wireguard-tools`, `nftables`, `restic` (retained as independent secondary verifier for `rustic`), `sqlite3`, `zstd`, `jq`, `chrony`, `unattended-upgrades`, `apt-listchanges`.
+   - Installs pinned ARM64 non-apt binaries (`rustic`, `youki`) from `host/manifest/binaries.toml` via fail-closed SHA-256 verification (§3.5, `NFR-SEC-005`).
    - Configures `/etc/chrony/sources.d/amazon-time-sync.sources` with `server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4`, restarts `chrony`, and verifies synchronization.
    - Explicitly disables `podman-auto-update.timer` (`systemctl disable --now podman-auto-update.timer`, ADR-0017).
 2. **Stage 2: Deterministic `/srv` Volume Mount & 2 GiB Swap**
@@ -328,32 +320,31 @@ All secrets live outside CDK as `SecureString` parameters created by `scripts/se
    - Creates 2 GiB `/swapfile` (`chmod 0600`, `mkswap`, `swapon`) if absent.
 3. **Stage 3: State vs Config Directory Separation**
    - **Stateful data (`/srv` only):** `/srv/{caddy/data,caddy/config,forgejo,ntfy,stalwart/etc,stalwart/data,sftpgo,ente/postgres,freshrss,linkding,syncthing,_dumps}`.
-   - **Rebuildable rendered configs (`/etc/vixygrey-server/config`):** `/etc/vixygrey-server/config/{caddy,blocky,forgejo,ntfy,stalwart,sftpgo,syncthing,restic}` (`chmod 0755`).
+  - **Rebuildable rendered configs (`/etc/vixygrey-server/config` & `/etc/rustic`):** `/etc/vixygrey-server/config/{caddy,ferron,blocky,forgejo,ntfy,stalwart,sftpgo,syncthing}`, `/etc/rustic/vixygrey-server.toml` (`chmod 0755`).
    - **Secrets (`/etc/vixygrey-server/secrets`):** `chmod 0700 root:root`.
    - Applies container UID/GID ownership (e.g., `1000:1000` for Forgejo rootless, SFTPGo, Syncthing; `2000:2000` for Stalwart 1.x; `70:70` for Postgres Alpine).
 4. **Stage 4: Sysctl, Journald Privacy Cap, and Unattended Upgrades**
    - Installs `/etc/sysctl.d/99-vixygrey-server.conf` (`net.ipv4.ip_forward = 1`, `net.ipv4.conf.all.src_valid_mark = 1`, `vm.swappiness = 10`).
    - Installs `/etc/systemd/journald.conf.d/10-vixygrey-server.conf` (`SystemMaxUse=256M`, `MaxRetentionSec=14d`) and reloads `systemd-journald`.
    - Configures `unattended-upgrades` with `Automatic-Reboot "true"` and `Automatic-Reboot-Time "05:30"` (well outside the `03:15` backup and `04:00` DLM snapshot windows).
-5. **Stage 5: Secret Fetching & Template Rendering**
-   - Fetches `/vixygrey-server` recursively from SSM (`--path /vixygrey-server --recursive --with-decryption`).
-   - Writes `0600 root:root` secret files under `/etc/vixygrey-server/secrets/` (`restic.password`, `forgejo.env`, `ntfy-alert.env`, `ntfy-server.yml`, `stalwart.env`, `sftpgo.env`, `linkding.env`, `postgres.env`, `museum.yaml`).
-   - Generates Blocky `customDNS.mapping` dynamically from `SERVICE_HOSTNAMES` in `host.env` (single source of truth matching Route 53) and renders all `.tmpl` config files into `/etc/vixygrey-server/config/`.
+5. **Stage 5: Secret Fetching & Strict Template Rendering (`vixygrey-agent`)**
+   - Invokes `vixygrey-agent host facts` and `vixygrey-agent secrets render` (paginated recursive decrypted `GetParametersByPath /vixygrey-server`).
+   - Enforces per-template variable allowlists: any undefined or undeclared variable aborts bootstrap immediately without writing partial files.
+   - Atomically writes `0600 root:root` secret files under `/etc/vixygrey-server/secrets/` (`restic.password`, `forgejo.env`, `ntfy-alert.env`, `ntfy-server.yml`, `stalwart.env`, `stalwart-plan.ndjson`, `sftpgo.env`, `linkding.env`, `postgres.env`, `museum.yaml`), `/etc/vixygrey-server/host.env`, `/etc/rustic/vixygrey-server.toml`, and all rendered service configs under `/etc/vixygrey-server/config/`.
 6. **Stage 6: WireGuard (`wg0`)**
    - Renders `/etc/wireguard/wg0.conf` (`0600 root:root`).
    - If `wg0` is already up, reloads peers in place with `wg syncconf wg0 <(wg-quick strip wg0)` so active admin sessions never drop; otherwise runs `systemctl enable --now wg-quick@wg0.service`.
 7. **Stage 7: Host `sshd` Rebind to `10.8.0.1:22`**
    - Disables Ubuntu 24.04 socket activation (`systemctl disable --now ssh.socket`), installs `/etc/ssh/sshd_config.d/10-vixygrey-server.conf` (`ListenAddress 10.8.0.1`, `Port 22`, key-only auth, `PermitRootLogin no`), installs `ssh.service` drop-in ordering `After=wg-quick@wg0.service` and `Requires=wg-quick@wg0.service`, optionally restores persisted Ed25519 host key from SSM, and enables `ssh.service`.
 8. **Stage 8: Isolated Host Firewall (`nftables`)**
-   - Renders `host/nftables/selfhost.nft.tmpl` (interpolating `${UPLINK_IFACE}`) to `/etc/nftables.d/vixygrey-server.nft`.
-   - Replaces `/etc/nftables.conf` so it **never** executes a global `flush ruleset` — it only includes `/etc/nftables.d/vixygrey-server.nft`, which deletes and recreates `table inet vixygrey_server` alone, leaving Podman/netavark's `netavark` table untouched across reloads and restarts.
+  - `vixygrey-agent secrets render` renders `host/nftables/selfhost.nft.tmpl` (interpolating `${UPLINK_IFACE}`) to `/etc/nftables.d/vixygrey-server.nft`.
+  - Replaces `/etc/nftables.conf` so it **never** executes a global `flush ruleset`; it only includes `/etc/nftables.d/vixygrey-server.nft`, which deletes and recreates `table inet vixygrey_server` alone, leaving Podman/netavark's `netavark` table untouched across reloads and restarts.
 9. **Stage 9: Render and Install Podman Quadlets (with Forgejo Drop-in)**
-   - Copies static `host/quadlets/*.{network,container}` to `/etc/containers/systemd/`.
-   - Renders any `host/quadlets/*.tmpl` files with explicit `envsubst` variable lists (never leaving literal `${...}` in Quadlets).
-   - Renders `/etc/containers/systemd/forgejo.container.d/10-publish.conf` with `PublishPort=${PRIVATE_IP}:22:2222/tcp` so private IP changes on instance replacement are handled cleanly.
-   - Runs `/usr/libexec/podman/quadlet -dryrun` as a pre-reload sanity check, then `systemctl daemon-reload` and starts active phase units.
+  - Copies static `host/quadlets/*.{network,container}` to `/etc/containers/systemd/`.
+  - `vixygrey-agent secrets render` renders any `host/quadlets/*.tmpl` files and `/etc/containers/systemd/forgejo.container.d/10-publish.conf` (`PublishPort=${PRIVATE_IP}:22:2222/tcp`) so private IP changes on instance replacement are handled cleanly with zero literal `${...}` remnants.
+  - Runs `/usr/libexec/podman/quadlet -dryrun` as a pre-reload sanity check, then `systemctl daemon-reload` and starts active phase units.
 10. **Stage 10: Systemd Maintenance & Health Timers**
-    - Installs `host/systemd/*.{service,timer}` and `host/sbin/*.sh`, enables `restic-backup.timer`, `disk-check.timer`, `cert-check.timer`, and `podman-prune.timer`.
+    - Installs `host/systemd/*.{service,timer}` and `host/sbin/*.sh`, enables `backup.timer`, `disk-check.timer`, `cert-check.timer`, and `podman-prune.timer`.
 
 ### 3.2 Host Firewall Specification (`host/nftables/selfhost.nft.tmpl`)
 
@@ -441,20 +432,62 @@ PublicKey = ${WG_PEER_SPARE_PUBKEY}
 AllowedIPs = 10.8.0.4/32
 ```
 
+### 3.4 Rust Host Agent (`agent/`, `vixygrey-agent`, ADR-0018 C3)
+
+The `agent/` Cargo workspace produces one static binary (`vixygrey-agent`) compiled for `aarch64-unknown-linux-musl` using `rustls` only (no OpenSSL dependency) and the AWS SDK for Rust (`aws-config`, `aws-sdk-ssm`, `aws-sdk-s3`, `aws-sdk-cloudwatch`).
+
+| Subcommand | Behavior |
+|---|---|
+| `vixygrey-agent bundle fetch` | Reads `/vixygrey-server/bundle/s3-uri` and `/vixygrey-server/bundle/sha256` from SSM, streams the zip from S3 to a temp file, verifies SHA-256 (failing closed on mismatch), and atomically replaces `/opt/vixygrey-server/host`. |
+| `vixygrey-agent secrets render` | Fetches all parameters under `/vixygrey-server` via paginated recursive `GetParametersByPath` (`with_decryption(true)`), merges IMDS/host facts, renders each template strictly against its declared variable allowlist (failing closed on any undefined or undeclared variable), writes outputs via temp-file + `fsync` + `rename` with explicit permissions (`0600 root:root` for secrets), and writes `/etc/vixygrey-server/host.env`. |
+| `vixygrey-agent host facts` | Resolves `PRIVATE_IP` (IMDSv2), `UPLINK_IFACE` (Linux default IPv4 route), `/srv` EBS device path (`/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_<vol-id>`), and `HOSTED_ZONE_ID` (JSON or env output). |
+| `vixygrey-agent metric put --name <metric> --value <num>` | Publishes custom CloudWatch metrics to namespace `VixygreyServer` (`BackupSuccess`, `DiskUsagePercent`), replacing `aws cloudwatch put-metric-data`. |
+| `vixygrey-agent notify --priority <low|default|high> --title <title> --message <msg>` | Loads the bearer token from `0600 /etc/vixygrey-server/secrets/ntfy-alert.env` and posts to loopback `http://127.0.0.1:2586/alerts` with bounded timeouts. |
+
+Security and quality invariants for `agent/`:
+- All secret types wrap strings in a newtype whose `Debug` and `Display` implementations emit `[REDACTED]`.
+- GitHub Actions CI runs `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo deny check` (advisories, licenses, bans), and `cargo audit`.
+- Tagging an agent release triggers a reproducible `aarch64-unknown-linux-musl` release workflow attaching the binary and its `.sha256` checksum to a GitHub Release; Renovate tracks Cargo crate updates.
+
+### 3.5 Non-Apt Binary Supply-Chain Manifest (`host/manifest/binaries.toml`, NFR-SEC-005)
+
+Every non-apt binary installed on the host (`rustic`, `youki`, `vixygrey-agent`) is pinned in `host/manifest/binaries.toml`:
+
+```toml
+[[binary]]
+name = "rustic"
+version = "<exact-semver>"
+target = "aarch64-unknown-linux-musl"
+url = "https://github.com/rustic-rs/rustic/releases/download/v<exact-semver>/rustic-v<exact-semver>-aarch64-unknown-linux-musl.tar.gz"
+sha256 = "<64-hex-sha256>"
+install_path = "/usr/local/bin/rustic"
+
+[[binary]]
+name = "youki"
+version = "<exact-semver>"
+target = "aarch64-unknown-linux-gnu"
+url = "https://github.com/youki-dev/youki/releases/download/v<exact-semver>/youki-<exact-semver>-aarch64-gnu.tar.gz"
+sha256 = "<64-hex-sha256>"
+install_path = "/usr/local/bin/youki"
+```
+
+The manifest installer (`host/sbin/install-manifest-binaries.sh`) parses each entry, skips unchanged binaries whose installed SHA-256 already matches, downloads into a temporary directory, verifies the exact SHA-256 checksum (failing closed with non-zero exit if mismatched), and installs atomically with `0755 root:root`. Renovate tracks manifest version bumps via a custom regex manager PR.
+
 ---
 
 ## 4. Podman Quadlets, Image Pinning, and Service Configurations
 
-### 4.1 Common Quadlet Contract and Image Pinning Matrix (ADR-0017)
+### 4.1 Common Quadlet Contract, OCI Runtime Policy, and Image Pinning Matrix (ADR-0017, ADR-0018)
 
 - All web services attach to `selfhosted.network` (`Subnet=10.89.0.0/24`, `Gateway=10.89.0.1`).
-- Every `.container` unit sets `OnFailure=notify-ntfy@%n.service`, `NoNewPrivileges=true`, `DropCapability=ALL`, `PodmanArgs=--memory=<limit>`, `Restart=on-failure`, `RestartSec=5s`, and **omits** `AutoUpdate=registry` and `:Z`.
+- Every `.container` unit sets `OnFailure=notify-ntfy@%n.service` (except `ntfy.container` to prevent self-recursion), `NoNewPrivileges=true`, `DropCapability=ALL`, `PodmanArgs=--memory=<limit>`, `Restart=on-failure`, `RestartSec=5s`, and **omits** `AutoUpdate=registry` and `:Z`.
 - Every `Image=` line pins `<registry>/<repo>:<exact-version>@sha256:<digest>` (resolved at implementation time and kept current by Renovate PRs).
+- **OCI Runtime (ADR-0018 C4):** `crun` stays Podman's default runtime until `youki` (installed via `host/manifest/binaries.toml`) passes the Phase 5 7-day staging soak (`T5.7`). Once promoted via `/etc/containers/containers.conf` (`[engine]\nruntime = "youki"`), any incompatible container keeps a documented per-unit `PodmanArgs=--runtime=crun` override.
 - Evaluate `UserNS=auto` per container during phase gates so each container gets an isolated host UID range where compatible with bind-mounted `/srv` volumes.
 
 | Service | Quadlet | Image (Pin exact version + `@sha256:...` via Renovate) | Ports / Bind | Mem Cap | Notes |
 |---|---|---|---|---|---|
-| **Caddy** | `caddy.container` | `docker.io/library/caddy:2.11.9-alpine` | `80:80/tcp`, `443:443/tcp` (TCP only) | `64m` | `AddCapability=NET_BIND_SERVICE`; access logs disabled |
+| **Reverse Proxy** | `caddy.container` *(current / fallback)* or `ferron.container` *(gated PoC)* | `docker.io/library/caddy:2.11.9-alpine` *(Ferron image pinned if PoC passes)* | `80:80/tcp`, `443:443/tcp` (TCP only) | `64m`* | `AddCapability=NET_BIND_SERVICE`; access logs disabled; update cap if Ferron PoC requires > 64m |
 | **Blocky** | `blocky.container` | `ghcr.io/0xerr0r/blocky:v0.38.0` | `10.8.0.1:53:53/udp`, `10.8.0.1:53:53/tcp` | `160m`* | `Requires=wg-quick@wg0.service`; `ReadOnly=true`; tune to `256m` or OISD small after Phase 1 measurement |
 | **Forgejo** | `forgejo.container` + `10-publish.conf` | `codeberg.org/forgejo/forgejo:15.0.12-rootless` | `${PRIVATE_IP}:22:2222/tcp` (drop-in); `:3000` internal | `384m` | UID `1000`, **zero** `AddCapability`, built-in Go SSH on `2222` |
 | **ntfy** | `ntfy.container` | `docker.io/binwiederhier/ntfy:v2.38.4` | `127.0.0.1:2586:80/tcp` (loopback alerts); `:80` internal | `48m` | `ReadOnly=true`; declarative `auth-users`, `auth-access`, `auth-tokens` |
@@ -474,17 +507,27 @@ AllowedIPs = 10.8.0.4/32
 - Upstreams: `https://dns.quad9.net/dns-query`, `https://cloudflare-dns.com/dns-query`; bootstrap DNS `9.9.9.9`, `1.1.1.1`.
 - Blocklists: StevenBlack + OISD (`small` or `big` — measure RSS under `podman stats` in Phase 1 and adjust cap/list accordingly).
 
-### 4.3 Caddy Reverse Proxy (`caddy.container`, `/etc/vixygrey-server/config/caddy/Caddyfile`)
+### 4.3 Reverse Proxy (Caddy Active / Ferron Gated PoC, ADR-0016, ADR-0018 C2)
 
-- Publishes `80:80/tcp` and `443:443/tcp` only (no `443/udp`).
-- Global block sets `email admin@${DOMAIN_NAME}` and omits HTTP access logs (NFR-PRIV-001).
-- Reusable `(vpn_only)` snippet checks `not remote_ip 10.8.0.0/24` and responds `404`.
-- Enforces VPN gating on:
-  - `git.${DOMAIN_NAME}`: `/admin*`, `/-/admin*`
-  - `mail.${DOMAIN_NAME}`: allows only `/.well-known/*`, `/jmap*`, `/dav/*`, `/auth/*` off-VPN (plus `/.well-known/caldav` -> `/dav/cal/`, `/.well-known/carddav` -> `/dav/card/`); forwards `X-Forwarded-For` to Stalwart so Stalwart Auto-ban sees real client IPs
-  - `files.${DOMAIN_NAME}`: `/web/admin*`, `/api/v2/*`
-  - `links.${DOMAIN_NAME}`: `/admin*`
-- Proxies `ntfy.`, `autoconfig.`, `rss.`, `photos-api.`, `photos.` (`:3000`), and `albums.` (`:3002`).
+- **Active implementation:** `caddy.container` (`/etc/vixygrey-server/config/caddy/Caddyfile`, full reference in Appendix A) remains live until `Ferron` (`ferron.container`, `/etc/vixygrey-server/config/ferron/ferron.kdl`) passes all 10 PoC criteria recorded in `ADR-0018` (`T2.5.5`):
+  1. Per-host, per-path IP allowlist returning `404` off-VPN (`not 10.8.0.0/24`) for admin routes on `git.`, `mail.`, `files.`, and `links.`, and public-path allowlist only on `mail.${DOMAIN_NAME}`.
+  2. Client IP taken strictly from the TCP peer (spoofed `X-Forwarded-For` from the internet cannot satisfy `10.8.0.0/24`), with accurate `X-Forwarded-For` forwarded to upstreams (e.g. Stalwart Auto-ban and SFTPGo defender).
+  3. Automated ACME HTTP-01 for all 10 `serviceHostnames` with cert state persisted under `/srv` across container restarts.
+  4. Long-lived WebSocket/SSE streams for `ntfy` (>= 1 hour) and streaming large uploads/downloads for SFTPGo and Ente without full-body buffering.
+  5. Permanent `301` redirects from `/.well-known/caldav` and `/.well-known/carddav` to Stalwart DAV paths.
+  6. HTTP/3 (UDP 443) disabled (matching the 8-port TCP-only Security Group & nftables policy).
+  7. Access logs disabled or IP-truncated (`NFR-PRIV-001`).
+  8. Non-interactive config validation command exiting non-zero on error in GitHub Actions CI.
+  9. Official multi-arch `linux/arm64` OCI image pinned to exact version + `@sha256:...`.
+  10. Steady-state memory <= 64 MB across all 10 sites (or explicit cap update in `NFR-RES-001`).
+- **Routing table (proxy-agnostic contract for both Caddy and Ferron):**
+  - Publishes `80:80/tcp` and `443:443/tcp` only (no `443/udp`).
+  - `git.${DOMAIN_NAME}`: gate `/admin*`, `/-/admin*` to `10.8.0.0/24` (else `404`); proxy to `forgejo:3000`.
+  - `mail.${DOMAIN_NAME}`: redirect `/.well-known/caldav` -> `/dav/cal/` and `/.well-known/carddav` -> `/dav/card/`; allow only `/.well-known/*`, `/jmap*`, `/dav/*`, `/auth/*` off-VPN; gate all other routes to `10.8.0.0/24`; forward direct peer `X-Forwarded-For` to `stalwart:8080`.
+  - `files.${DOMAIN_NAME}`: gate `/web/admin*` and `/api/v2/*` to `10.8.0.0/24`; proxy `/webdav*` to `sftpgo:8081` and WebClient/shares to `sftpgo:8080`.
+  - `links.${DOMAIN_NAME}`: gate `/admin*` to `10.8.0.0/24`; proxy to `linkding:9090`.
+  - Proxy `ntfy.` (`ntfy:80`), `autoconfig.` (`stalwart:8080`), `rss.` (`freshrss:80`), `photos-api.` (`ente-museum:8080`), `photos.` (`ente-web:3000`), and `albums.` (`ente-web:3002`).
+- If the Ferron PoC passes, `ferron.container` + `ferron.kdl.tmpl` become primary and Caddy moves to Appendix A as fallback; if the PoC fails, Caddy stays primary and Ferron's failing criteria are recorded in `ADR-0018`.
 
 ### 4.4 Forgejo Rootless LTS & Secrets Repo (`forgejo.container`, `forgejo.container.d/10-publish.conf`)
 
@@ -573,131 +616,60 @@ AllowedIPs = 10.8.0.4/32
 
 ## 5. Backup, Recovery, Scripts, and Governance Operations
 
-### 5.1 Nightly Backup Pipeline (`host/sbin/backup-to-s3.sh`)
+### 5.1 Nightly Backup Pipeline (`host/sbin/backup-to-s3.sh`, `rustic` + `restic`, ADR-0018 C1)
 
-Scheduled by `restic-backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`). Invoked inside `systemd-inhibit --what=shutdown --who=restic-backup --why="Nightly S3 backup in progress"` so an `unattended-upgrades` reboot can never interrupt `restic prune`.
+Scheduled by tool-neutral `backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`) and `backup.service`. Invoked inside `systemd-inhibit --what=shutdown --who=vixygrey-backup --why="Nightly S3 backup in progress"` so an `unattended-upgrades` reboot can never interrupt pruning.
 
 Key reliability guarantees:
-- Uses `set -Eeuo pipefail` so `ERR` traps propagate inside functions.
-- Never auto-runs `restic init` (repository initialization is an explicit deploy-runbook step, preventing accidental re-init on transient IAM/network errors).
-- Uses Stalwart 1.x's built-in online RocksDB checkpoint backup (`stalwart-cli create Task/StoreMaintenance --field maintenanceType=backup`) — **zero mail downtime**, and keeps only the latest verified checkpoint folder under `/srv/_dumps/stalwart` before restic runs.
-- Sends alerts directly to ntfy's loopback listener (`http://127.0.0.1:2586/alerts`) using `Authorization: Bearer ${NTFY_TOKEN}` so Caddy routing/TLS redirects never swallow alerts.
-- Registers an `EXIT` trap that reports non-zero exits with a high-priority alert to `http://127.0.0.1:2586/alerts` and guarantees any cleanup completes.
+- Uses `set -Eeuo pipefail` so `ERR` traps propagate inside functions, with an `EXIT` trap that reports non-zero exits via `vixygrey-agent notify --priority high` and guarantees cleanup.
+- Never auto-runs repository `init` (repository initialization is an explicit one-time deploy-runbook step).
+- Uses Stalwart 1.x's built-in online RocksDB checkpoint backup (`stalwart-cli --url http://127.0.0.1:8080 create Task/StoreMaintenance --field maintenanceType=backup`) with zero mail downtime.
+- Runs **`rustic`** (pinned ARM64 binary from `host/manifest/binaries.toml`) with rendered TOML profile `/etc/rustic/vixygrey-server.toml` (targeting `${BUCKET_PREFIX}-ec2-backups` via S3/OpenDAL using IMDSv2 instance-profile credentials, referencing `0600 /etc/vixygrey-server/secrets/restic.password`, enforcing `keep-daily = 7`, `keep-weekly = 4`, `keep-monthly = 6` with `--prune`).
+- Keeps **`restic`** (from Ubuntu apt) as an independent second implementation over the identical repository format; runs `restic check --read-data-subset=5%` weekly (Sundays) so a bug in either tool is caught independently.
+- Publishes `VixygreyServer/BackupSuccess = 1` via `vixygrey-agent metric put` and delivers success/failure notifications via `vixygrey-agent notify` to loopback `http://127.0.0.1:2586/alerts` (no AWS CLI or `curl` helper needed).
 
-```bash
-#!/usr/bin/env bash
-set -Eeuo pipefail
+Rendered `/etc/rustic/vixygrey-server.toml` profile structure:
+```toml
+[repository]
+repository = "opendal:s3"
+password-file = "/etc/vixygrey-server/secrets/restic.password"
 
-source /etc/vixygrey-server/host.env
-source /etc/vixygrey-server/secrets/ntfy-alert.env
-export RESTIC_REPOSITORY="s3:https://s3.${AWS_REGION}.amazonaws.com/${BUCKET_PREFIX}-ec2-backups"
-export RESTIC_PASSWORD_FILE="/etc/vixygrey-server/secrets/restic.password"
+[repository.options]
+bucket = "${BUCKET_PREFIX}-ec2-backups"
+region = "${AWS_REGION}"
+endpoint = "https://s3.${AWS_REGION}.amazonaws.com"
 
-DUMP_DIR="/srv/_dumps"
-mkdir -p "${DUMP_DIR}"
-BACKUP_OK=0
+[backup]
+tags = ["automated"]
+globs = [
+  "!/srv/forgejo/data/forgejo.db*",
+  "!/srv/ntfy/*.db*",
+  "!/srv/sftpgo/*.db*",
+  "!/srv/linkding/*.sqlite3*",
+  "!/srv/freshrss/**/*.sqlite*",
+  "!/srv/syncthing/**/*.db*",
+  "!/srv/ente/postgres/*",
+  "!/srv/stalwart/data/*",
+  "!/etc/vixygrey-server/secrets/*",
+]
 
-notify_ntfy() {
-  local priority="$1"
-  local title="$2"
-  local msg="$3"
-  curl -fsS --max-time 10 \
-    -H "Authorization: Bearer ${NTFY_TOKEN}" \
-    -H "Title: ${title}" \
-    -H "Priority: ${priority}" \
-    -d "${msg}" \
-    "http://127.0.0.1:2586/alerts" >/dev/null || true
-}
+[[backup.snapshots]]
+sources = ["/srv", "/etc/wireguard", "/etc/containers/systemd", "/etc/vixygrey-server"]
 
-on_exit() {
-  local rc=$?
-  if [[ "${rc}" -ne 0 || "${BACKUP_OK}" -ne 1 ]]; then
-    notify_ntfy "high" "Backup Failed" "backup-to-s3.sh exited with code ${rc} on ${DOMAIN_NAME}"
-  fi
-}
-trap on_exit EXIT
-
-# 1. Verify repository is initialized and reachable (NEVER auto-init)
-restic snapshots --latest 1 >/dev/null
-
-# 2. Application-consistent SQLite dumps (Forgejo, ntfy, SFTPGo, Linkding, FreshRSS, Syncthing 2.x)
-for db_pair in \
-  "forgejo:/srv/forgejo/data/forgejo.db" \
-  "ntfy-cache:/srv/ntfy/cache.db" \
-  "ntfy-user:/srv/ntfy/user.db" \
-  "sftpgo:/srv/sftpgo/sftpgo.db" \
-  "linkding:/srv/linkding/db.sqlite3"; do
-  name="${db_pair%%:*}"
-  path="${db_pair#*:}"
-  if [[ -f "${path}" ]]; then
-    sqlite3 "${path}" ".backup '${DUMP_DIR}/${name}.sqlite3'"
-  fi
-done
-
-for app_dir in /srv/freshrss /srv/syncthing; do
-  if [[ -d "${app_dir}" ]]; then
-    find "${app_dir}" \( -name "*.sqlite" -o -name "*.db" \) -type f | while read -r db_file; do
-      safe_name="$(printf '%s' "${db_file#/srv/}" | tr '/' '_')"
-      sqlite3 "${db_file}" ".backup '${DUMP_DIR}/${safe_name}'"
-    done
-  fi
-done
-
-# 3. Postgres dump (Ente)
-if podman container exists postgres; then
-  podman exec postgres pg_dumpall -U ente | zstd -q -f -o "${DUMP_DIR}/ente-postgres.sql.zst"
-fi
-
-# 4. Stalwart 1.x built-in online RocksDB checkpoint backup (zero downtime)
-if systemctl is-active --quiet stalwart.service; then
-  rm -rf "${DUMP_DIR}/stalwart/"*
-  podman exec stalwart stalwart-cli --url "https://mail.${DOMAIN_NAME}" \
-    --api-key "${STALWART_API_KEY}" \
-    create Task/StoreMaintenance \
-    --field maintenanceType=backup \
-    --field "status={\"@type\":\"Pending\",\"due\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
-  # Wait up to 120s for manifest.json (written last upon verified completion)
-  for _ in $(seq 1 60); do
-    if find "${DUMP_DIR}/stalwart" -maxdepth 2 -name "manifest.json" | grep -q .; then
-      break
-    fi
-    sleep 2
-  done
-  find "${DUMP_DIR}/stalwart" -maxdepth 2 -name "manifest.json" | grep -q .
-fi
-
-sync
-
-# 5. Restic snapshot and retention
-restic backup /srv /etc/wireguard /etc/containers/systemd /etc/vixygrey-server \
-  --exclude-file=/etc/vixygrey-server/config/restic/excludes \
-  --tag automated
-
-restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
-
-# 6. Weekly 5% data integrity verification (Sundays)
-if [[ "$(date -u +%u)" == "7" ]]; then
-  restic check --read-data-subset=5%
-fi
-
-# 7. Publish CloudWatch heartbeat and low-priority ntfy notification
-aws cloudwatch put-metric-data \
-  --region "${AWS_REGION}" \
-  --namespace "VixygreyServer" \
-  --metric-name "BackupSuccess" \
-  --value 1
-
-BACKUP_OK=1
-notify_ntfy "low" "Backup Succeeded" "Nightly restic snapshot completed for ${DOMAIN_NAME}"
+[forget]
+prune = true
+keep-daily = 7
+keep-weekly = 4
+keep-monthly = 6
 ```
-
-`/etc/vixygrey-server/config/restic/excludes` excludes live database files (`/srv/forgejo/data/forgejo.db*`, `/srv/ntfy/*.db*`, `/srv/sftpgo/*.db*`, `/srv/linkding/*.sqlite3*`, `/srv/freshrss/**/*.sqlite*`, `/srv/syncthing/**/*.db*`, `/srv/ente/postgres/*`, `/srv/stalwart/data/*`) and `/etc/vixygrey-server/secrets/*`.
+*(OpenDAL S3 IMDSv2 credential chain without static keys is empirically verified in `T2.5.4` and recorded in `ADR-0018` `## Outcome`; if OpenDAL requires any extra option, document it there before adding any static key.)*
 
 ### 5.2 Health and Maintenance Systemd Units (`host/systemd/`)
 
-- **`notify-ntfy@.service`:** Triggered by `OnFailure=notify-ntfy@%n.service`; posts unit failure details to `http://127.0.0.1:2586/alerts` with high priority.
-- **`disk-check.{service,timer}`:** Every 6 hours; alerts `http://127.0.0.1:2586/alerts` and publishes `VixygreyServer/DiskUsagePercent` if `/` or `/srv` exceeds `75%`.
-- **`cert-check.{service,timer}`:** Daily; probes TLS certs on `127.0.0.1:443` (per-hostname SNI) and `127.0.0.1:993` (`mail.${DOMAIN_NAME}`) with `openssl x509 -checkend 1209600`; alerts if < 14 days remain.
+- **`backup.{service,timer}`:** Tool-neutral nightly backup unit (`03:15 UTC`, `Persistent=true`, `systemd-inhibit --what=shutdown`, `OnFailure=notify-ntfy@%n.service`).
+- **`notify-ntfy@.service`:** Triggered by `OnFailure=notify-ntfy@%n.service`; runs `/usr/local/bin/vixygrey-agent notify --priority high --title "Unit Failed: %i" --message "..."`.
+- **`disk-check.{service,timer}`:** Every 6 hours; alerts via `vixygrey-agent notify` and publishes `VixygreyServer/DiskUsagePercent` via `vixygrey-agent metric put` if `/` or `/srv` exceeds `75%`.
+- **`cert-check.{service,timer}`:** Daily; probes TLS certs on `127.0.0.1:443` (per-hostname SNI) and `127.0.0.1:993` (`mail.${DOMAIN_NAME}`) with `openssl x509 -checkend 1209600`; alerts via `vixygrey-agent notify` if < 14 days remain.
 - **`podman-prune.{service,timer}`:** Weekly (`Sun 05:00 UTC`); runs `podman image prune -af`.
 
 ### 5.3 Operator Scripts (`scripts/`)
@@ -706,12 +678,25 @@ notify_ntfy "low" "Backup Succeeded" "Nightly restic snapshot completed for ${DO
 2. **`scripts/seed-secrets.sh`:**
    - Seeds `/vixygrey-server/*` `SecureString` parameters (`--no-overwrite` default; `--force` to rotate), including first-run app admin credentials and bcrypt hashes (`ntfy`, `syncthing`).
    - Automates AWS SES SigV4 SMTP password derivation for `ses-smtp-relay` using the region-specific HMAC-SHA256 algorithm (`us-west-2`) and uploads `ses_smtp_user` + `ses_smtp_password` directly to SSM.
-   - **Zero scrollback exposure for restic password:** Pipes the generated restic password directly to the operator's secret manager CLI (or writes it to a `0600` file under `.secrets/restic-escrow.txt` with a reminder to move it to offline escrow and shred the file), never printing it to stdout/scrollback.
-3. **`scripts/deploy-host.sh`:** Runs `cdk deploy` and triggers `aws ssm send-command` on the instance to pull `/vixygrey-server/bundle/s3-uri` and execute `/opt/vixygrey-server/host/bootstrap.sh` without replacing the instance.
-4. **`scripts/verify.sh`:** Automates public DNS checks (`1.1.1.1`), split-horizon DNS checks (`10.8.0.1`) across all `serviceHostnames`, external `nmap` 8-port verification, `nftables` reload + container reachability check, off-VPN (`404`) vs on-VPN (`200`/`302`) admin path checks, TLS validity, Chrony sync check, and CloudWatch `VixygreyServer/BackupSuccess` check.
+   - **Zero scrollback exposure for restic/rustic password:** Pipes the generated password directly to the operator's secret manager CLI (or writes it to `0600 .secrets/escrow-once.txt`), never printing it to stdout/scrollback.
+3. **`scripts/deploy-host.sh`:** Runs `cdk deploy` and triggers `aws ssm send-command` on the instance to execute `/usr/local/bin/vixygrey-agent bundle fetch` and `/opt/vixygrey-server/host/bootstrap.sh` without replacing the instance.
+4. **`scripts/verify.sh`:** Automates public DNS checks (`1.1.1.1`), split-horizon DNS checks (`10.8.0.1`) across all `serviceHostnames`, external `nmap` 8-port verification, `nftables` reload + container reachability check, off-VPN (`404`, including spoofed `X-Forwarded-For`) vs on-VPN (`200`/`302`) admin path checks, TLS validity, Chrony sync check, `! command -v aws` host check, and CloudWatch `VixygreyServer/BackupSuccess` check.
 5. **`scripts/check-privacy.sh` & `.githooks/pre-commit`:** Blocks commits containing non-placeholder AWS account IDs (anything other than `123456789012`), non-placeholder hosted zone IDs, private key blocks, or unapproved real domains.
 
 ### 5.4 Staging Environment and IAM Identity Center Governance
 
 - **Pre-Production Testing:** `cdk/config.staging.json` (gitignored) allows deploying `VixygreyServerStack` and `VixygreyServerReplicaStack` to a separate staging account or subdomain to validate CDK changes and `bootstrap.sh` before production rollout, then tearing down staging.
 - **IAM Identity Center (`BedrockInvoke`):** When `ssoInstanceArn` is provided in config, an optional `SsoBedrockConstruct` synthesizes `sso.CfnPermissionSet` granting `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`, `bedrock:Converse`, and `bedrock:ConverseStream` on target inference-profile and foundation-model ARNs in `bedrockRegions`. When Identity Center lives in a separate management account, `clients/desktop/bedrock-permission-set.json` provides the exact auditable inline policy for manual/IaC deployment there.
+
+---
+
+## Appendix A: Reverse Proxy Fallback Specification (Caddy / Ferron)
+
+Per `ADR-0018` (C2), whichever reverse proxy is not currently active stays documented here as the tested fallback so switching back requires zero redesign:
+
+- **Caddy Fallback (`host/quadlets/caddy.container`, `host/config/caddy/Caddyfile.tmpl`):**
+  - Image: `docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0` (`64m` cap, `NET_BIND_SERVICE`, TCP `:80`/`:443` only, `protocols h1 h2`, no access logs).
+  - Reusable `(vpn_only)` snippet (`not remote_ip 10.8.0.0/24` -> `404`), `(security_headers)` snippet, `/webdav*` routed to `sftpgo:8081`, and `header_up X-Forwarded-For {remote_host}` on `mail.${DOMAIN_NAME}`.
+  - Validated in CI via `podman run --rm ... caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`.
+- **Ferron Gated Candidate (`host/quadlets/ferron.container`, `host/config/ferron/ferron.kdl.tmpl`):**
+  - Authored and tested in `T2.5.5` against all 10 pass criteria in `ADR-0018`. Promoted to primary only after every criterion passes and is recorded in `ADR-0018` `## Outcome`.
