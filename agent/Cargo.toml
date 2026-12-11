@@ -1,28 +1,25 @@
 [package]
-name = "vixygrey-agent"
-version = "0.1.0"
+name = "yozakura"
+version = "0.2.0"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
-description = "Static ARM64 Rust host agent for vixygrey-server (ADR-0018, FR-HOST-001)"
+description = "Unified NixOS host binary for yozakura: SSM tmpfs secrets, weekly digest, and Dracula-Sakura MOTD (ADR-0021)"
 publish = false
 
 [dependencies]
 anyhow = "1"
 aws-config = { version = "1", default-features = false, features = ["behavior-version-latest", "rt-tokio", "rustls"] }
 aws-sdk-cloudwatch = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }
-aws-sdk-s3 = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }
+aws-sdk-costexplorer = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }
 aws-sdk-ssm = { version = "1", default-features = false, features = ["rt-tokio", "default-https-client"] }
-clap = { version = "4", features = ["derive"] }
-hex = "0.4"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2"] }
+clap = { version = "4", features = ["derive", "env"] }
+libc = "0.2"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "json"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-sha2 = "0.10"
-thiserror = "2"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "time", "process"] }
 zeroize = { version = "1", features = ["derive"] }
-zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
 tempfile = "3"

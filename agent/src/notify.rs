@@ -4,20 +4,32 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
-use crate::facts::parse_env_map;
 use crate::secret::SecretString;
 
-pub const DEFAULT_NTFY_URL: &str = "http://127.0.0.1:2586/alerts";
-pub const DEFAULT_TOKEN_FILE: &str = "/etc/vixygrey-server/secrets/ntfy-alert.env";
+pub const DEFAULT_TOKEN_FILE: &str = "/run/secrets/ntfy-server-token";
 
+/// Loads a Bearer token from either a raw single-line file (`/run/secrets/ntfy-server-token`)
+/// or an `NTFY_TOKEN=...` environment file, wrapping it in a redacting `SecretString`.
 pub fn load_ntfy_token(token_file: &Path) -> Result<SecretString> {
     let raw = fs::read_to_string(token_file)
         .with_context(|| format!("reading ntfy token file '{}'", token_file.display()))?;
-    let map = parse_env_map(&raw);
-    let Some(token) = map.get("NTFY_TOKEN").filter(|v| !v.is_empty()) else {
-        bail!("NTFY_TOKEN missing or empty in '{}'", token_file.display());
-    };
-    Ok(SecretString::new(token.clone()))
+
+    for line in raw.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        if let Some(val) = trimmed.strip_prefix("NTFY_TOKEN=") {
+            let cleaned = val.trim().trim_matches('"').trim_matches('\'');
+            if !cleaned.is_empty() {
+                return Ok(SecretString::new(cleaned));
+            }
+        } else if !trimmed.contains('=') {
+            return Ok(SecretString::new(trimmed));
+        }
+    }
+
+    bail!("no usable ntfy token found in '{}'", token_file.display())
 }
 
 pub fn validate_priority(priority: &str) -> Result<&str> {
@@ -27,31 +39,39 @@ pub fn validate_priority(priority: &str) -> Result<&str> {
     }
 }
 
-pub async fn send_notification(
+pub async fn post_ntfy(
     url: &str,
     token_file: &Path,
     priority: &str,
     title: &str,
-    message: &str,
+    tags: &str,
+    markdown: bool,
+    body: &str,
 ) -> Result<()> {
     let prio = validate_priority(priority)?;
     let token = load_ntfy_token(token_file)?;
 
     let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(15))
         .build()?;
 
-    client
+    let mut req = client
         .post(url)
         .header("Authorization", format!("Bearer {}", token.expose_secret()))
         .header("Title", title)
         .header("Priority", prio)
-        .body(message.to_string())
-        .send()
+        .header("Tags", tags)
+        .body(body.to_string());
+
+    if markdown {
+        req = req.header("Markdown", "yes");
+    }
+
+    req.send()
         .await
-        .with_context(|| format!("posting alert to '{url}'"))?
+        .with_context(|| format!("posting message to '{url}'"))?
         .error_for_status()
-        .with_context(|| format!("ntfy endpoint '{url}' rejected alert"))?;
+        .with_context(|| format!("ntfy endpoint '{url}' rejected message"))?;
 
     Ok(())
 }
@@ -62,23 +82,28 @@ mod tests {
     use tempfile::tempdir;
 
     #[test]
-    fn loads_token_from_env_file_as_redacted_secret() {
+    fn loads_raw_or_env_ntfy_token_as_redacted_secret() {
         let dir = tempdir().expect("tempdir");
-        let f = dir.path().join("ntfy-alert.env");
-        fs::write(&f, "NTFY_TOKEN=tk_example_secret_token\n").expect("write");
 
-        let tok = load_ntfy_token(&f).expect("load");
-        assert_eq!(format!("{tok:?}"), "[REDACTED]");
-        assert_eq!(tok.expose_secret(), "tk_example_secret_token");
+        let raw_file = dir.path().join("ntfy-server-token");
+        fs::write(&raw_file, "tk_raw_example_token\n").expect("write");
+        let raw_tok = load_ntfy_token(&raw_file).expect("load raw");
+        assert_eq!(format!("{raw_tok:?}"), "[REDACTED]");
+        assert_eq!(raw_tok.expose_secret(), "tk_raw_example_token");
+
+        let env_file = dir.path().join("ntfy-alert.env");
+        fs::write(&env_file, "NTFY_TOKEN=tk_env_example_token\n").expect("write");
+        let env_tok = load_ntfy_token(&env_file).expect("load env");
+        assert_eq!(env_tok.expose_secret(), "tk_env_example_token");
     }
 
     #[test]
-    fn rejects_missing_token_and_invalid_priority() {
+    fn rejects_empty_token_and_invalid_priority() {
         let dir = tempdir().expect("tempdir");
-        let f = dir.path().join("empty.env");
-        fs::write(&f, "OTHER=1\n").expect("write");
-        assert!(load_ntfy_token(&f).is_err());
+        let empty = dir.path().join("empty");
+        fs::write(&empty, "# comment only\nOTHER=1\n").expect("write");
+        assert!(load_ntfy_token(&empty).is_err());
         assert!(validate_priority("critical").is_err());
-        assert_eq!(validate_priority("high").expect("high"), "high");
+        assert_eq!(validate_priority("default").expect("default"), "default");
     }
 }
