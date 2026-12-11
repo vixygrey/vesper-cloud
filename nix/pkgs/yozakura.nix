@@ -1,6 +1,8 @@
 {
   lib,
   rustPlatform,
+  pkg-config,
+  aws-lc,
 }:
 rustPlatform.buildRustPackage {
   pname = "yozakura";
@@ -11,6 +13,9 @@ rustPlatform.buildRustPackage {
   cargoLock = {
     lockFile = ../../agent/Cargo.lock;
   };
+
+  nativeBuildInputs = [ pkg-config ];
+  buildInputs = [ aws-lc ];
 
   doCheck = true;
 
