@@ -177,7 +177,7 @@ flowchart LR
     - Enable `enableMailDnsRecords: true`: apex `MX` (`10 mail.<domain>`), apex SPF `TXT`, `_dmarc` `TXT` (starting `p=none`), CalDAV/CardDAV/IMAPS/Submission `SRV` records, and `ses.EmailIdentity` with `mailFromDomain: bounce.<domain>` and Easy DKIM CNAMEs.
   - **Verification:** `cd cdk && npm test` asserting all mail Route 53 record sets and SES identity.
 
-- [ ] **T2.2: Implement Stalwart 1.x Quadlet, Declarative Plan, Online Backup, and Auto-Ban** (`#15`)
+- [x] **T2.2: Implement Stalwart 1.x Quadlet, Declarative Plan, Online Backup, and Auto-Ban** (`#15`)
   - **Files:** `host/quadlets/stalwart.container`, `host/config/stalwart/config.json`, `host/config/stalwart/plan.ndjson.tmpl`, `host/bootstrap.sh`, `host/sbin/backup-to-s3.sh`
   - **Traces:** `FR-SVC-002`, `NFR-SEC-003`, `NFR-SEC-004`, `NFR-PRIV-001`, `NFR-BKP-001`; SDS §4.6, §5.1; ADR-0002, ADR-0009, ADR-0017
   - **Work:**
