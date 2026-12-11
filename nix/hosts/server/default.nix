@@ -15,6 +15,9 @@
     ./services/soft-serve.nix
     ./services/ntfy.nix
     ./services/stalwart.nix
+    ./services/postgresql.nix
+    ./services/miniflux.nix
+    ./services/atuin.nix
   ];
   networking.hostName = lib.mkForce "vesperine";
   time.timeZone = "UTC";

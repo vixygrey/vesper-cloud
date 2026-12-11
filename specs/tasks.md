@@ -308,7 +308,7 @@ flowchart LR
     - Update `scripts/seed-secrets.sh` and `scripts/gen-wireguard.sh` for the `ADR-0021` SSM schema and `vesperine` peer comments, and remove superseded Ubuntu `host/` scripts/Quadlets once replaced.
   - **Verification:** `nix flake check`, CI `soft-serve` `pre-receive` hook test, CI `caddy validate`, `systemd-analyze security <= 4.0`, and Phase 1-2 acceptance checks pass.
 
-- [ ] **T3.5.6: Implement Native NixOS Shared PostgreSQL (`postgresql_16`), Miniflux (`rss.`), and Atuin (`atuin.`) (`ADR-0020`, `ADR-0021`)** (`#62`)
+- [x] **T3.5.6: Implement Native NixOS Shared PostgreSQL (`postgresql_16`), Miniflux (`rss.`), and Atuin (`atuin.`) (`ADR-0020`, `ADR-0021`)** (`#62`)
   - **Files:** `nix/hosts/server/services/{postgresql,miniflux,atuin}.nix`
   - **Traces:** `FR-SVC-006`, `FR-SVC-009`, `FR-THEME-001`, `NFR-SEC-007`, `NFR-BKP-001`; SDS §4.7-§4.10; ADR-0020, ADR-0021
   - **Work:**
