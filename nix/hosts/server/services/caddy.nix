@@ -70,19 +70,20 @@ in
     globalConfig = ''
       auto_https disable_redirects
       grace_period 10s
-      log default {
-        output discard
-      }
       servers {
         protocols h1 h2
       }
     '';
+
+    # NFR-PRIV-001: zero Caddy access logs (no IP or request logging anywhere).
+    logFormat = "level ERROR";
 
     virtualHosts = {
       # Public mail frontend: allowlists strictly public JMAP/DAV/auth/well-known + /healthz/live;
       # gates /admin* and / to WireGuard 10.8.0.0/24 only (returning 404 off-VPN).
       "mail.${domain}" = {
         useACMEHost = domain;
+        logFormat = null;
         extraConfig = ''
           redir /.well-known/caldav /dav/cal/ 301
           redir /.well-known/carddav /dav/card/ 301
