@@ -1,6 +1,6 @@
 # ADR-0013: The phone reaches the secret manager through Termux and its CLI
 
-- **Status:** Accepted
+- **Status:** Accepted *(amended by [ADR-0021](0021-services-vpn-only-and-theme.md): phone authenticates as a dedicated VPN-only `soft-serve` device user scoped to secrets + Obsidian vault rather than Forgejo)*
 - **Date:** 2026-12-10
 - **Decision ID:** D13
 - **Related:** OVERVIEW §6.2, §13.2

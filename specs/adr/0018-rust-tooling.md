@@ -116,4 +116,7 @@ Adopt a Rust component only when all four conditions hold:
   10. **Steady-state RSS <= 64 MB across all 10 hostnames: PASS.** Measured `13.73 MB` steady-state RSS (`15.84 MB` post-load) with all 10 hostnames configured.
 - **Re-evaluation trigger:** Re-run the C2 gate once an upstream Ferron release adds an official non-interactive config validation command (e.g., `ferron --validate` or `ferron validate`) and verify live ACME HTTP-01 renewal on staging.
 
-*Pending empirical verification for gated change C4 (`youki` 7-day staging soak, `T5.7`). A dated outcome addendum will be appended below upon completion.*
+### 2026-12-11: C4 (`youki` OCI Container Runtime Evaluation)
+
+- **Result:** **Not Applicable (closed per `ADR-0020` and `ADR-0021`).**
+- **Evidence:** With `ADR-0020` migrating the host to flake-defined NixOS and `ADR-0021` consolidating all 9 host services onto native `nixos-26.11` modules (zero OCI containers deployed), there are no container workloads to soak under `youki`. Re-open C4 only if an OCI container service is introduced later.

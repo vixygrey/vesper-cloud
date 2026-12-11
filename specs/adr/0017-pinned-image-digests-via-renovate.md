@@ -1,6 +1,6 @@
 # ADR-0017: Pin exact container versions and SHA256 digests updated via Renovate PRs
 
-- **Status:** Accepted
+- **Status:** Accepted *(amended by [ADR-0020](0020-nixos-host.md) and [ADR-0021](0021-services-vpn-only-and-theme.md): NixOS host packages/services update via weekly `flake.lock` PRs rather than container Quadlets or Ubuntu `unattended-upgrades`; Renovate remains active for CDK `npm`, GitHub Actions, and `agent/` Cargo deps, and digest pinning applies if any OCI container is ever added)*
 - **Date:** 2026-12-11
 - **Decision ID:** —
 - **Related:** OVERVIEW §2 (P7), §6, §11; requirements.md NFR-SEC-003, NFR-OPS-001; design.md §4
