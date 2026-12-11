@@ -75,8 +75,9 @@ in
       }
       servers {
         protocols h1 h2
-        logs default {
-          level ERROR
+        log_credentials {
+          delete Authorization
+          delete Cookie
         }
       }
     '';
