@@ -179,12 +179,27 @@ describe('ComputeConstruct', () => {
               StringEquals: { 'cloudwatch:namespace': 'VixygreyServer' },
             },
           }),
+          // Read-only weekly digest telemetry (Cost Explorer + CloudWatch, ADR-0021 §6.4)
+          Match.objectLike({
+            Sid: 'ReadDigestTelemetry',
+            Effect: 'Allow',
+            Action: [
+              'ce:GetCostAndUsage',
+              'ce:GetCostForecast',
+              'cloudwatch:DescribeAlarms',
+              'cloudwatch:GetMetricData',
+            ],
+            Resource: '*',
+          }),
         ]),
       },
     });
 
-    // Zero Bedrock permissions (ADR-0004) and zero replica bucket access (ADR-0012)
+    // Zero Bedrock, zero replica buckets, and zero client-only drive/archive access (ADR-0004, ADR-0012, ADR-0019)
     expect(policyJson.toLowerCase()).not.toContain('bedrock');
     expect(policyJson).not.toContain('ente-photos-replica');
+    expect(policyJson).not.toContain('drive-replica');
+    expect(policyJson).not.toContain('DriveBucket');
+    expect(policyJson).not.toContain('ArchiveBucket');
   });
 });

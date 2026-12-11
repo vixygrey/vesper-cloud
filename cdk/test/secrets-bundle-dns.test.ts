@@ -84,26 +84,15 @@ describe('SecretsConstruct and DnsMailConstruct', () => {
     });
   });
 
-  test('Phase 1 DnsMailConstruct creates A records for all 10 serviceHostnames and defers mail DNS/SES until enabled', () => {
+  test('DnsMailConstruct creates public A records strictly for exposure=public hostnames and omits all VPN/retired names', () => {
     const template = synthWithOverrides({ enableMailDnsRecords: false });
 
     const aRecords = template.findResources('AWS::Route53::RecordSet', {
       Properties: { Type: 'A' },
     });
-    expect(Object.keys(aRecords)).toHaveLength(10);
+    expect(Object.keys(aRecords)).toHaveLength(3);
 
-    for (const label of [
-      'mail',
-      'git',
-      'files',
-      'photos',
-      'photos-api',
-      'albums',
-      'ntfy',
-      'rss',
-      'links',
-      'autoconfig',
-    ]) {
+    for (const label of ['mail', 'ntfy', 'autoconfig']) {
       template.hasResourceProperties('AWS::Route53::RecordSet', {
         Name: `${label}.example.com.`,
         Type: 'A',
@@ -111,7 +100,23 @@ describe('SecretsConstruct and DnsMailConstruct', () => {
       });
     }
 
-    // No SES EmailIdentity or MX/SRV/DMARC records in Phase 1
+    const allNames = Object.values(aRecords).map(
+      (r) => (r.Properties as { Name: string }).Name,
+    );
+    for (const hidden of [
+      'git',
+      'rss',
+      'photos-api',
+      'atuin',
+      'files',
+      'photos',
+      'albums',
+      'links',
+    ]) {
+      expect(allNames).not.toContain(`${hidden}.example.com.`);
+    }
+
+    // No SES EmailIdentity or MX/SRV/DMARC records when enableMailDnsRecords is false
     template.resourceCountIs('AWS::SES::EmailIdentity', 0);
     const mxRecords = template.findResources('AWS::Route53::RecordSet', {
       Properties: { Type: 'MX' },

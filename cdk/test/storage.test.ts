@@ -1,10 +1,11 @@
 import { Match, Template } from 'aws-cdk-lib/assertions';
+import { ARCHIVE_OBJECT_LOCK_DAYS } from '../lib/constructs/storage';
 import { loadConfig } from '../lib/props';
 import { ReplicaStack } from '../lib/replica-stack';
 import { SelfhostStack } from '../lib/selfhost-stack';
 import { createTestApp } from './test-helpers';
 
-function synthStacks(): { replicaTemplate: Template; mainTemplate: Template } {
+function synthStacks() {
   const app = createTestApp();
   const config = loadConfig('config.example.json');
   const replicaStack = new ReplicaStack(app, 'VixygreyServerReplicaStack', {
@@ -16,6 +17,7 @@ function synthStacks(): { replicaTemplate: Template; mainTemplate: Template } {
     config,
   });
   mainStack.addStackDependency(replicaStack);
+
   return {
     replicaTemplate: Template.fromStack(replicaStack),
     mainTemplate: Template.fromStack(mainStack),
@@ -25,39 +27,43 @@ function synthStacks(): { replicaTemplate: Template; mainTemplate: Template } {
 describe('ReplicaStack and StorageConstruct', () => {
   const { replicaTemplate, mainTemplate } = synthStacks();
 
-  test('ReplicaStack provisions versioned, encrypted, retained photo replica bucket with 90-day noncurrent expiration', () => {
-    replicaTemplate.resourceCountIs('AWS::S3::Bucket', 1);
-    replicaTemplate.hasResource('AWS::S3::Bucket', {
-      DeletionPolicy: 'Retain',
-      UpdateReplacePolicy: 'Retain',
-      Properties: {
-        BucketName: 'vg-000000-ente-photos-replica',
-        PublicAccessBlockConfiguration: {
-          BlockPublicAcls: true,
-          BlockPublicPolicy: true,
-          IgnorePublicAcls: true,
-          RestrictPublicBuckets: true,
+  test('ReplicaStack provisions versioned, encrypted, retained ente-photos-replica and drive-replica buckets in us-east-2', () => {
+    replicaTemplate.resourceCountIs('AWS::S3::Bucket', 2);
+    replicaTemplate.resourceCountIs('AWS::S3::BucketPolicy', 2);
+
+    for (const bucketName of ['vg-000000-ente-photos-replica', 'vg-000000-drive-replica']) {
+      replicaTemplate.hasResource('AWS::S3::Bucket', {
+        DeletionPolicy: 'Retain',
+        UpdateReplacePolicy: 'Retain',
+        Properties: {
+          BucketName: bucketName,
+          PublicAccessBlockConfiguration: {
+            BlockPublicAcls: true,
+            BlockPublicPolicy: true,
+            IgnorePublicAcls: true,
+            RestrictPublicBuckets: true,
+          },
+          BucketEncryption: {
+            ServerSideEncryptionConfiguration: [
+              { ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } },
+            ],
+          },
+          VersioningConfiguration: { Status: 'Enabled' },
+          LifecycleConfiguration: {
+            Rules: Match.arrayWith([
+              Match.objectLike({
+                Status: 'Enabled',
+                NoncurrentVersionExpiration: { NoncurrentDays: 90 },
+              }),
+              Match.objectLike({
+                Status: 'Enabled',
+                AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 },
+              }),
+            ]),
+          },
         },
-        BucketEncryption: {
-          ServerSideEncryptionConfiguration: [
-            { ServerSideEncryptionByDefault: { SSEAlgorithm: 'AES256' } },
-          ],
-        },
-        VersioningConfiguration: { Status: 'Enabled' },
-        LifecycleConfiguration: {
-          Rules: Match.arrayWith([
-            Match.objectLike({
-              Status: 'Enabled',
-              NoncurrentVersionExpiration: { NoncurrentDays: 90 },
-            }),
-            Match.objectLike({
-              Status: 'Enabled',
-              AbortIncompleteMultipartUpload: { DaysAfterInitiation: 7 },
-            }),
-          ]),
-        },
-      },
-    });
+      });
+    }
 
     replicaTemplate.hasResourceProperties('AWS::S3::BucketPolicy', {
       PolicyDocument: {
@@ -71,18 +77,18 @@ describe('ReplicaStack and StorageConstruct', () => {
     });
   });
 
-  test('StorageConstruct provisions all 4 primary buckets with dot-free prefix, encryption, versioning, SSL, and 30-day lifecycle', () => {
-    // 4 primary storage buckets + nix-cache (NixCacheConstruct) + ami-import (DeployConstruct)
-    mainTemplate.resourceCountIs('AWS::S3::Bucket', 6);
-    mainTemplate.resourceCountIs('AWS::S3::BucketPolicy', 6);
-    const expectedNames = [
-      'vg-000000-cloud-drive',
+  test('StorageConstruct provisions 3 server buckets + drive + archive (plus nix-cache and ami-import in main stack) with zero web CORS', () => {
+    // 3 server buckets + drive + archive + nix-cache + ami-import = 7 S3 buckets in main stack
+    mainTemplate.resourceCountIs('AWS::S3::Bucket', 7);
+    mainTemplate.resourceCountIs('AWS::S3::BucketPolicy', 7);
+
+    const serverBucketNames = [
       'vg-000000-ente-photos',
       'vg-000000-mail-blobs',
       'vg-000000-ec2-backups',
     ];
 
-    for (const bucketName of expectedNames) {
+    for (const bucketName of serverBucketNames) {
       expect(bucketName).not.toContain('.');
       expect(bucketName).not.toContain('example');
 
@@ -91,6 +97,7 @@ describe('ReplicaStack and StorageConstruct', () => {
         UpdateReplacePolicy: 'Retain',
         Properties: {
           BucketName: bucketName,
+          CorsConfiguration: Match.absent(),
           PublicAccessBlockConfiguration: {
             BlockPublicAcls: true,
             BlockPublicPolicy: true,
@@ -131,20 +138,10 @@ describe('ReplicaStack and StorageConstruct', () => {
     });
   });
 
-  test('configures CORS and cross-region replication without delete markers on ente-photos bucket', () => {
+  test('configures ente-photos CRR without delete markers and zero web CORS', () => {
     mainTemplate.hasResourceProperties('AWS::S3::Bucket', {
       BucketName: 'vg-000000-ente-photos',
-      CorsConfiguration: {
-        CorsRules: [
-          {
-            AllowedHeaders: ['*'],
-            AllowedMethods: ['GET', 'PUT', 'POST', 'DELETE', 'HEAD'],
-            AllowedOrigins: ['https://photos.example.com', 'https://albums.example.com'],
-            ExposedHeaders: ['ETag'],
-            MaxAge: 3000,
-          },
-        ],
-      },
+      CorsConfiguration: Match.absent(),
       ReplicationConfiguration: {
         Rules: [
           {
@@ -162,9 +159,75 @@ describe('ReplicaStack and StorageConstruct', () => {
     });
   });
 
-  test('creates an S3 service replication role that cannot replicate deletes', () => {
+  test('configures client-encrypted drive bucket with day-0 INTELLIGENT_TIERING, CRR to drive-replica, and zero CORS', () => {
+    mainTemplate.hasResource('AWS::S3::Bucket', {
+      DeletionPolicy: 'Retain',
+      UpdateReplacePolicy: 'Retain',
+      Properties: {
+        BucketName: 'vg-000000-drive',
+        CorsConfiguration: Match.absent(),
+        VersioningConfiguration: { Status: 'Enabled' },
+        LifecycleConfiguration: {
+          Rules: Match.arrayWith([
+            Match.objectLike({
+              Id: 'TransitionToIntelligentTieringDay0',
+              Status: 'Enabled',
+              Transitions: [
+                {
+                  StorageClass: 'INTELLIGENT_TIERING',
+                  TransitionInDays: 0,
+                },
+              ],
+            }),
+            Match.objectLike({
+              Status: 'Enabled',
+              NoncurrentVersionExpiration: { NoncurrentDays: 30 },
+            }),
+          ]),
+        },
+        ReplicationConfiguration: {
+          Rules: [
+            {
+              Id: 'ReplicateDriveToReplicaRegion',
+              Priority: 1,
+              Status: 'Enabled',
+              Filter: { Prefix: '' },
+              DeleteMarkerReplication: { Status: 'Disabled' },
+              Destination: {
+                Bucket: 'arn:aws:s3:::vg-000000-drive-replica',
+                StorageClass: 'INTELLIGENT_TIERING',
+              },
+            },
+          ],
+        },
+      },
+    });
+  });
+
+  test('configures client-encrypted archive bucket with S3 Object Lock GOVERNANCE 365 days at creation', () => {
+    mainTemplate.hasResource('AWS::S3::Bucket', {
+      DeletionPolicy: 'Retain',
+      UpdateReplacePolicy: 'Retain',
+      Properties: {
+        BucketName: 'vg-000000-archive',
+        VersioningConfiguration: { Status: 'Enabled' },
+        ObjectLockEnabled: true,
+        ObjectLockConfiguration: {
+          ObjectLockEnabled: 'Enabled',
+          Rule: {
+            DefaultRetention: {
+              Mode: 'GOVERNANCE',
+              Days: ARCHIVE_OBJECT_LOCK_DAYS,
+            },
+          },
+        },
+      },
+    });
+  });
+
+  test('creates an S3 service replication role covering photos and drive that cannot replicate deletes', () => {
     mainTemplate.hasResourceProperties('AWS::IAM::Role', {
-      RoleName: 'vixygrey-server-ente-photos-crr-role',
+      RoleName: 'vixygrey-server-crr-role',
       AssumeRolePolicyDocument: {
         Statement: [
           Match.objectLike({
@@ -189,6 +252,8 @@ describe('ReplicaStack and StorageConstruct', () => {
     expect(matchedPolicies).toHaveLength(1);
     const policyJson = JSON.stringify(matchedPolicies[0]);
     expect(policyJson).toContain('s3:ReplicateObject');
+    expect(policyJson).toContain('ente-photos-replica');
+    expect(policyJson).toContain('drive-replica');
     expect(policyJson).not.toContain('s3:ReplicateDelete');
   });
 });

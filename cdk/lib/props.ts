@@ -10,6 +10,12 @@ export const SSM_DEPLOY_SYSTEM_PATH_PARAM = `${SSM_DEPLOY_PREFIX}/system-path`;
 export const CLOUDWATCH_NAMESPACE = 'VixygreyServer';
 export const DEFAULT_GITHUB_REPO = 'vixygrey/vixygrey-server-setup';
 export type DmarcPolicy = 'none' | 'quarantine' | 'reject';
+export type HostnameExposure = 'public' | 'vpn';
+
+export interface ServiceHostnameConfig {
+  readonly name: string;
+  readonly exposure: HostnameExposure;
+}
 
 export interface VpnPeerConfig {
   readonly name: string;
@@ -25,7 +31,7 @@ export interface SelfhostConfig {
   readonly sesRegion: string;
   readonly replicaRegion: string;
   readonly alertEmail: string;
-  readonly serviceHostnames: readonly string[];
+  readonly serviceHostnames: readonly ServiceHostnameConfig[];
   readonly bedrockRegions: readonly string[];
   readonly monthlyCostBudgetUsd: number;
   readonly monthlyBedrockBudgetUsd: number;
@@ -56,7 +62,7 @@ const HOST_LABEL_RE = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const PEER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const VPN_PEER_CIDR_RE = /^10\.8\.0\.(\d{1,3})\/32$/;
-const SSM_WG_PREFIX = `${SSM_PREFIX}/wireguard/`;
+const SSM_WG_PREFIX = `${SSM_SECRETS_PREFIX}/wireguard/`;
 const SSO_INSTANCE_ARN_RE = /^arn:aws:sso:::instance\/ssoins-[a-zA-Z0-9]+$/;
 const AMI_ID_RE = /^ami-[a-f0-9]{8,17}$/;
 const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -129,28 +135,57 @@ function validateBucketPrefix(bucketPrefix: string, domainName: string): void {
   }
 }
 
-function validateServiceHostnames(raw: unknown): readonly string[] {
+const RETIRED_HOSTNAMES = new Set(['files', 'photos', 'albums', 'links']);
+
+function validateServiceHostnames(raw: unknown): readonly ServiceHostnameConfig[] {
   if (!Array.isArray(raw) || raw.length === 0) {
-    throw new ConfigValidationError('"serviceHostnames" must be a non-empty string array');
+    throw new ConfigValidationError(
+      '"serviceHostnames" must be a non-empty array of { name, exposure } objects',
+    );
   }
-  const seen = new Set<string>();
-  const result: string[] = [];
+  const seen = new Map<string, HostnameExposure>();
+  const result: ServiceHostnameConfig[] = [];
   for (const entry of raw) {
-    if (typeof entry !== 'string' || !HOST_LABEL_RE.test(entry)) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) {
       throw new ConfigValidationError(
-        `"serviceHostnames" contains invalid DNS label: ${JSON.stringify(entry)}`,
+        `"serviceHostnames" entries must be { name, exposure } objects: ${JSON.stringify(entry)}`,
       );
     }
-    if (seen.has(entry)) {
-      throw new ConfigValidationError(`"serviceHostnames" contains duplicate entry "${entry}"`);
-    }
-    seen.add(entry);
-    result.push(entry);
-  }
-  for (const required of ['git', 'ntfy']) {
-    if (!seen.has(required)) {
+    const rec = entry as Record<string, unknown>;
+    const name = rec.name;
+    const exposure = rec.exposure;
+    if (typeof name !== 'string' || !HOST_LABEL_RE.test(name)) {
       throw new ConfigValidationError(
-        `"serviceHostnames" must include core Phase 1 hostname "${required}"`,
+        `"serviceHostnames" contains invalid DNS label: ${JSON.stringify(name)}`,
+      );
+    }
+    if (RETIRED_HOSTNAMES.has(name)) {
+      throw new ConfigValidationError(
+        `"serviceHostnames" contains retired hostname "${name}" (removed by ADR-0019/ADR-0021)`,
+      );
+    }
+    if (exposure !== 'public' && exposure !== 'vpn') {
+      throw new ConfigValidationError(
+        `"serviceHostnames" entry "${name}" must set exposure to "public" or "vpn"`,
+      );
+    }
+    if (seen.has(name)) {
+      throw new ConfigValidationError(`"serviceHostnames" contains duplicate entry "${name}"`);
+    }
+    seen.set(name, exposure);
+    result.push({ name, exposure });
+  }
+  for (const requiredPublic of ['mail', 'ntfy']) {
+    if (seen.get(requiredPublic) !== 'public') {
+      throw new ConfigValidationError(
+        `"serviceHostnames" must include "${requiredPublic}" tagged as "public"`,
+      );
+    }
+  }
+  for (const requiredVpn of ['git', 'rss', 'photos-api', 'atuin']) {
+    if (seen.get(requiredVpn) !== 'vpn') {
+      throw new ConfigValidationError(
+        `"serviceHostnames" must include "${requiredVpn}" tagged as "vpn"`,
       );
     }
   }

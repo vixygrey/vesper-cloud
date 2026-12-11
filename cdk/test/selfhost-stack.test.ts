@@ -42,7 +42,7 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
 
     // 1. System status check alarm with EC2 recover action + SNS
     mainTemplate.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'vixygrey-server-status-check-failed-system',
+      AlarmName: 'yozakura-status-check-system',
       MetricName: 'StatusCheckFailed_System',
       Namespace: 'AWS/EC2',
       Period: 60,
@@ -61,7 +61,7 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
 
     // 2. Instance status check alarm
     mainTemplate.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'vixygrey-server-status-check-failed-instance',
+      AlarmName: 'yozakura-status-check-instance',
       MetricName: 'StatusCheckFailed_Instance',
       Namespace: 'AWS/EC2',
       Period: 60,
@@ -71,7 +71,7 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
 
     // 3. CPU surplus credit alarm (ADR-0005)
     mainTemplate.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'vixygrey-server-cpu-surplus-credits-charged',
+      AlarmName: 'yozakura-cpu-surplus-credits',
       MetricName: 'CPUSurplusCreditsCharged',
       Namespace: 'AWS/EC2',
       Period: 300,
@@ -81,7 +81,7 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
 
     // 4. Backup heartbeat alarm (1h period <= 86400s cap, 26 consecutive breaching periods)
     mainTemplate.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'vixygrey-server-backup-heartbeat-missing',
+      AlarmName: 'yozakura-backup-heartbeat',
       Namespace: 'VixygreyServer',
       MetricName: 'BackupSuccess',
       Period: 3600,

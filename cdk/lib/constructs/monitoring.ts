@@ -6,8 +6,7 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as sns from 'aws-cdk-lib/aws-sns';
 import * as snsSubscriptions from 'aws-cdk-lib/aws-sns-subscriptions';
 import { Construct } from 'constructs';
-import { CLOUDWATCH_NAMESPACE, PROJECT_NAME, SelfhostConfig } from '../props';
-
+import { CLOUDWATCH_NAMESPACE, HOST_NAME, PROJECT_NAME, SelfhostConfig } from '../props';
 export interface MonitoringConstructProps {
   readonly config: SelfhostConfig;
   readonly instanceId: string;
@@ -50,7 +49,7 @@ export class MonitoringConstruct extends Construct {
 
     // 1. System hardware/host impairment -> automatic EC2 recover + SNS alert
     this.systemStatusAlarm = new cloudwatch.Alarm(this, 'SystemStatusFailedAlarm', {
-      alarmName: `${PROJECT_NAME}-status-check-failed-system`,
+      alarmName: `${HOST_NAME}-status-check-system`,
       alarmDescription: 'EC2 underlying host impairment detected; triggers automatic EC2 recover',
       metric: new cloudwatch.Metric({
         namespace: 'AWS/EC2',
@@ -71,7 +70,7 @@ export class MonitoringConstruct extends Construct {
 
     // 2. OS / instance reachability impairment -> SNS alert
     this.instanceStatusAlarm = new cloudwatch.Alarm(this, 'InstanceStatusFailedAlarm', {
-      alarmName: `${PROJECT_NAME}-status-check-failed-instance`,
+      alarmName: `${HOST_NAME}-status-check-instance`,
       alarmDescription: 'EC2 instance OS or network status check failed for 3 consecutive minutes',
       metric: new cloudwatch.Metric({
         namespace: 'AWS/EC2',
@@ -89,7 +88,7 @@ export class MonitoringConstruct extends Construct {
 
     // 3. T4g unlimited CPU surplus charge alert (ADR-0005)
     this.cpuSurplusAlarm = new cloudwatch.Alarm(this, 'CpuSurplusCreditsChargedAlarm', {
-      alarmName: `${PROJECT_NAME}-cpu-surplus-credits-charged`,
+      alarmName: `${HOST_NAME}-cpu-surplus-credits`,
       alarmDescription: 't4g.medium incurred unlimited-mode CPU surplus credit charges (ADR-0005)',
       metric: new cloudwatch.Metric({
         namespace: 'AWS/EC2',
@@ -108,8 +107,8 @@ export class MonitoringConstruct extends Construct {
     // 4. Nightly backup heartbeat alarm: 26 consecutive 1-hour periods without BackupSuccess=1 -> ALARM
     // Uses 1-hour period (<= CloudWatch's 86400s period limit) across 26 evaluation periods.
     this.backupHeartbeatAlarm = new cloudwatch.Alarm(this, 'BackupHeartbeatAlarm', {
-      alarmName: `${PROJECT_NAME}-backup-heartbeat-missing`,
-      alarmDescription: 'Nightly restic backup did not emit BackupSuccess=1 within the last 26 hours',
+      alarmName: `${HOST_NAME}-backup-heartbeat`,
+      alarmDescription: 'Nightly rustic backup did not emit BackupSuccess=1 within the last 26 hours',
       metric: new cloudwatch.Metric({
         namespace: CLOUDWATCH_NAMESPACE,
         metricName: 'BackupSuccess',

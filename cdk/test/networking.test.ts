@@ -49,7 +49,7 @@ describe('NetworkingConstruct', () => {
     });
   });
 
-  test('configures public edge Security Group with exactly 8 IPv4 ingress rules and zero IPv6 rules', () => {
+  test('configures public edge Security Group with exactly 6 IPv4 ingress rules (no TCP 22 or TCP 80) and zero IPv6 rules', () => {
     template.resourceCountIs('AWS::EC2::SecurityGroup', 1);
     const sgs = template.findResources('AWS::EC2::SecurityGroup');
     const sgProps = Object.values(sgs)[0].Properties as {
@@ -67,7 +67,7 @@ describe('NetworkingConstruct', () => {
       }>;
     };
 
-    expect(sgProps.SecurityGroupIngress).toHaveLength(8);
+    expect(sgProps.SecurityGroupIngress).toHaveLength(6);
 
     const actualRules = sgProps.SecurityGroupIngress.map(
       (r) => `${r.IpProtocol}:${r.FromPort}-${r.ToPort}:${r.CidrIp ?? r.CidrIpv6}`,
@@ -75,9 +75,7 @@ describe('NetworkingConstruct', () => {
 
     expect(actualRules).toEqual(
       [
-        'tcp:22-22:0.0.0.0/0',
         'tcp:25-25:0.0.0.0/0',
-        'tcp:80-80:0.0.0.0/0',
         'tcp:443-443:0.0.0.0/0',
         'tcp:465-465:0.0.0.0/0',
         'tcp:587-587:0.0.0.0/0',
@@ -86,7 +84,10 @@ describe('NetworkingConstruct', () => {
       ].sort(),
     );
 
-    // Explicitly verify zero IPv6 rules (ADR-0006) and no UDP 443 / DNS 53 / Syncthing exposure
+    expect(actualRules).not.toContain('tcp:22-22:0.0.0.0/0');
+    expect(actualRules).not.toContain('tcp:80-80:0.0.0.0/0');
+
+    // Explicitly verify zero IPv6 rules (ADR-0006)
     for (const rule of sgProps.SecurityGroupIngress) {
       expect(rule.CidrIpv6).toBeUndefined();
       expect(rule.CidrIp).toBe('0.0.0.0/0');
