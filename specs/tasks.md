@@ -1,7 +1,7 @@
 # Implementation Task Plan
 
 - **Project:** `vixygrey-server`
-- **Status:** Ready for Phase 0.5 (CI & Hooks) -> Phase 1 Implementation
+- **Status:** Phase 0.5 Complete; Ready for Phase 1 Implementation
 - **Precedence:** Tracks execution order; implementation details follow [`specs/design.md`](./design.md) and acceptance criteria follow [`specs/requirements.md`](./requirements.md)
 - **Container Runtime:** Rootful **Podman 4.9** systemd Quadlets (never Docker)
 
@@ -11,7 +11,7 @@
 
 ```mermaid
 flowchart LR
-    P0["Phase 0: Architecture, ADRs & Specs (Done)"] --> P05["Phase 0.5: CI, Pre-Commit & Renovate"]
+    P0["Phase 0: Architecture, ADRs & Specs (Done)"] --> P05["Phase 0.5: CI, Pre-Commit & Renovate (Done)"]
     P05 --> P1["Phase 1: CDK Core + A Records, Bootstrap, VPN, Blocky, Caddy, Forgejo, ntfy, Phase-1 Backup"]
     P1 --> P2["Phase 2: Stalwart 1.x Mail/DAV, SES Relay & Mail DNS"]
     P1 --> P3["Phase 3: SFTPGo, FreshRSS, Linkding, Syncthing 2.x"]
@@ -23,7 +23,7 @@ flowchart LR
 | Phase | Milestone | Key Deliverables |
 |---|---|---|
 | **Phase 0** | Architecture, ADRs & Specs *(Completed)* | `OVERVIEW.md`, `specs/adr/0001-*.md` to `0017-*.md`, `specs/requirements.md`, `specs/design.md`, `AGENTS.md` |
-| **Phase 0.5** | Repository Guardrails *(Pre-Code Gate)* | GitHub Actions CI (`gitleaks`, privacy check, PR/commit lint, `shellcheck`/`shfmt`, `nft -c -f`, `caddy validate`, Podman `quadlet -dryrun`, CDK test/synth, markdown links), `.githooks/pre-commit`, `renovate.json`, GitHub secret scanning & push protection |
+| **Phase 0.5** | Repository Guardrails *(Completed)* | GitHub Actions CI (`gitleaks`, privacy check, PR/commit lint, `shellcheck`/`shfmt`, `nft -c -f`, `caddy validate`, Podman `quadlet -dryrun`, CDK test/synth, markdown links), `.githooks/pre-commit`, `renovate.json`, GitHub secret scanning & push protection |
 | **Phase 1** | CDK Foundation, Public A Records, Host Bootstrap & Core Plane | `cdk/` multi-stack app (`VixygreyServerStack` + `VixygreyServerReplicaStack` + Route 53 A records), `scripts/gen-wireguard.sh`, `scripts/seed-secrets.sh`, `scripts/deploy-host.sh`, `host/bootstrap.sh`, Chrony, journald privacy cap, `nftables` DNAT `forward` + uplink-only NAT, WireGuard, Blocky, Caddy (TCP-only), Forgejo rootless LTS (scoped deploy keys), ntfy 2.x (declarative auth + loopback `127.0.0.1:2586`), Phase-1 Forgejo restic backup |
 | **Phase 2** | Mail, Calendar & Contacts | Mail DNS (`MX`, `SPF`, `DMARC`, `SRV`, SES Easy DKIM + `bounce.` MAIL FROM), Stalwart 1.x (`Init=true`, declarative `config.json` + `stalwart-cli apply` NDJSON plan, S3 `mail-blobs`, Route 53 DNS-01 ACME, SES `:587` relay, Auto-ban, built-in online RocksDB backup, app SMTP accounts) |
 | **Phase 3** | Cloud Drive, Reader, Bookmarks & Sync | SFTPGo on S3 (`${bucketPrefix}-cloud-drive` via IMDSv2), FreshRSS (GReader API), Linkding, VPN-bound Syncthing 2.x (SQLite) |
@@ -41,9 +41,9 @@ flowchart LR
 
 ---
 
-## Phase 0.5: CI, Pre-Commit Security Hooks, and Renovate (Pre-Code Gate)
+## Phase 0.5: CI, Pre-Commit Security Hooks, and Renovate (Completed)
 
-- [ ] **T0.5.1: Add GitHub Actions CI Workflow and Privacy Scanner**
+- [x] **T0.5.1: Add GitHub Actions CI Workflow and Privacy Scanner** *(merged in `#3`)*
   - **Files:** `.github/workflows/ci.yml`, `scripts/check-privacy.sh`
   - **Traces:** `NFR-SEC-001`, `NFR-SEC-003`; AGENTS.md §2, §3
   - **Work:**
@@ -52,7 +52,7 @@ flowchart LR
     - Enable GitHub secret scanning and push protection on the repository.
   - **Verification:** CI workflow runs green on the PR adding it.
 
-- [ ] **T0.5.2: Add Local Pre-Commit Hook and Renovate Configuration**
+- [x] **T0.5.2: Add Local Pre-Commit Hook and Renovate Configuration** *(merged in `#3`)*
   - **Files:** `.githooks/pre-commit`, `scripts/install-hooks.sh`, `renovate.json`
   - **Traces:** `NFR-SEC-001`, `NFR-SEC-003`, `NFR-OPS-001`; ADR-0017
   - **Work:**
@@ -66,7 +66,7 @@ flowchart LR
 
 ### 1.1 CDK Project Scaffolding and Multi-Stack Core
 
-- [ ] **T1.1: Initialize CDK TypeScript Project and Typed Configuration (with Staging Support)**
+- [ ] **T1.1: Initialize CDK TypeScript Project and Typed Configuration (with Staging Support)** (`#4`)
   - **Files:** `cdk/package.json`, `cdk/tsconfig.json`, `cdk/cdk.json`, `cdk/config.example.json`, `cdk/lib/props.ts`
   - **Traces:** `FR-INFRA-001`, `FR-INFRA-006`, `NFR-SEC-001`; SDS §2.1
   - **Work:**
@@ -74,7 +74,7 @@ flowchart LR
     - Implement `SelfhostConfig` in `cdk/lib/props.ts` with runtime validation for `bucketPrefix` (dot-free, non-identifying), `serviceHostnames` (canonical single source for Route 53 + Blocky), and `-c configFile=...` staging override support.
   - **Verification:** `cd cdk && npm test && npx tsc --noEmit`.
 
-- [ ] **T1.2: Implement `NetworkingConstruct` (Single-AZ VPC, S3 Endpoint, EIP, 8-Port Security Group)**
+- [ ] **T1.2: Implement `NetworkingConstruct` (Single-AZ VPC, S3 Endpoint, EIP, 8-Port Security Group)** (`#5`)
   - **Files:** `cdk/lib/constructs/networking.ts`
   - **Traces:** `FR-INFRA-002`, `FR-INFRA-003`; SDS §2.3; ADR-0006, ADR-0007
   - **Work:**
@@ -82,7 +82,7 @@ flowchart LR
     - Create public edge Security Group with exactly 8 IPv4 ingress rules: TCP `22, 25, 80, 443, 465, 587, 993` and UDP `51820` (no UDP `443`, no IPv6 rules).
   - **Verification:** CDK Jest assertions for 0 NAT gateways, 1 S3 Gateway Endpoint, retained EIP, and exact 8 ingress rules.
 
-- [ ] **T1.3: Implement `VixygreyServerReplicaStack` and `StorageConstruct` (5 Non-Identifying Buckets + CRR)**
+- [ ] **T1.3: Implement `VixygreyServerReplicaStack` and `StorageConstruct` (5 Non-Identifying Buckets + CRR)** (`#6`)
   - **Files:** `cdk/lib/replica-stack.ts`, `cdk/lib/constructs/storage.ts`
   - **Traces:** `FR-STORAGE-001`, `FR-STORAGE-002`, `FR-STORAGE-003`; SDS §2.4; ADR-0009, ADR-0012
   - **Work:**
@@ -91,7 +91,7 @@ flowchart LR
     - Configure CORS on `${bucketPrefix}-ente-photos` and S3 CRR using an `s3.amazonaws.com` service role with `DeleteMarkerReplication: Disabled`.
   - **Verification:** CDK Jest assertions for bucket prefix naming, encryption, versioning, lifecycle, CORS, and disabled delete-marker replication.
 
-- [ ] **T1.4: Implement `SecretsConstruct`, `ConfigBundleConstruct`, and Phase-1 Public `A` Records**
+- [ ] **T1.4: Implement `SecretsConstruct`, `ConfigBundleConstruct`, and Phase-1 Public `A` Records** (`#7`)
   - **Files:** `cdk/lib/constructs/secrets.ts`, `cdk/lib/constructs/config-bundle.ts`, `cdk/lib/constructs/dns-mail.ts`
   - **Traces:** `FR-INFRA-005`, `FR-NET-003`, `NFR-SEC-001`; SDS §2.5, §2.6, §2.8
   - **Work:**
@@ -100,7 +100,7 @@ flowchart LR
     - Implement `DnsMailConstruct` so Phase 1 always creates Route 53 `A` records for all `config.serviceHostnames` (enabling Phase 1 Caddy ACME for `git.` and `ntfy.`), while gating MX/SPF/DMARC/SRV/SES behind `enableMailDnsRecords` for Phase 2.
   - **Verification:** CDK Jest assertions verifying SSM bundle URI parameter, `ses-smtp-relay` policy, and all `serviceHostnames` A records.
 
-- [ ] **T1.5: Implement `ComputeConstruct` (`t4g.medium`, Dual-ARN SSM IAM Role, Constant UserData, `/srv` Volume)**
+- [ ] **T1.5: Implement `ComputeConstruct` (`t4g.medium`, Dual-ARN SSM IAM Role, Constant UserData, `/srv` Volume)** (`#8`)
   - **Files:** `cdk/lib/constructs/compute.ts`
   - **Traces:** `FR-INFRA-004`, `FR-INFRA-005`, `FR-SVC-008`, `NFR-SEC-002`; SDS §2.7; ADR-0002, ADR-0004, ADR-0005, ADR-0008
   - **Work:**
@@ -109,7 +109,7 @@ flowchart LR
     - Attach standalone retained 40 GB gp3 encrypted `/srv` volume (`DlmSnapshot: daily`) and associate the retained Elastic IP.
   - **Verification:** CDK Jest assertions checking constant UserData (modifying a file under `host/` does not alter the LaunchTemplate resource), dual SSM ARN grant, explicit S3 `Deny`, IMDSv2 hop limit `2`, and zero `bedrock:*` permissions.
 
-- [ ] **T1.6: Implement `MonitoringConstruct`, `BudgetsConstruct`, Optional `SsoBedrockConstruct`, and Stack Wiring**
+- [ ] **T1.6: Implement `MonitoringConstruct`, `BudgetsConstruct`, Optional `SsoBedrockConstruct`, and Stack Wiring** (`#9`)
   - **Files:** `cdk/lib/constructs/monitoring.ts`, `cdk/lib/constructs/budgets.ts`, `cdk/lib/constructs/sso-bedrock.ts`, `cdk/lib/selfhost-stack.ts`, `cdk/bin/app.ts`, `cdk/test/selfhost-stack.test.ts`
   - **Traces:** `FR-INFRA-006`, `NFR-OPS-002`, `NFR-OPS-003`; SDS §2.2, §2.9, §2.10, §5.4
   - **Work:**
@@ -121,7 +121,7 @@ flowchart LR
 
 ### 1.2 Key Generation, Secret Seeding, and Host Bootstrap Core
 
-- [ ] **T1.7: Implement WireGuard Key Generator, Secret Seeding (with SES SigV4), and Host Deploy Scripts**
+- [ ] **T1.7: Implement WireGuard Key Generator, Secret Seeding (with SES SigV4), and Host Deploy Scripts** (`#10`)
   - **Files:** `scripts/gen-wireguard.sh`, `scripts/seed-secrets.sh`, `scripts/deploy-host.sh`
   - **Traces:** `FR-INFRA-005`, `FR-NET-001`, `NFR-SEC-001`; SDS §2.5, §5.3; ADR-0001
   - **Work:**
@@ -130,7 +130,7 @@ flowchart LR
     - `scripts/deploy-host.sh`: runs `cdk deploy` and triggers SSM `SendCommand` to pull `/vixygrey-server/bundle/s3-uri` and run `bootstrap.sh` without instance replacement.
   - **Verification:** `shellcheck` and `shfmt -d` pass on all scripts.
 
-- [ ] **T1.8: Implement Host OS Hardening, Chrony, Journald Privacy Cap, `nftables`, SSH Drop-in, and `bootstrap.sh`**
+- [ ] **T1.8: Implement Host OS Hardening, Chrony, Journald Privacy Cap, `nftables`, SSH Drop-in, and `bootstrap.sh`** (`#11`)
   - **Files:** `host/bootstrap.sh`, `host/nftables/selfhost.nft.tmpl`, `host/sysctl/99-vixygrey-server.conf`, `host/ssh/sshd_config.d/10-vixygrey-server.conf`, `host/wireguard/wg0.conf.tmpl`
   - **Traces:** `FR-INFRA-004`, `FR-INFRA-005`, `FR-NET-001`, `FR-NET-002`, `NFR-PRIV-001`, `NFR-RES-001`, `NFR-OPS-001`, `NFR-OPS-004`; SDS §3.1, §3.2, §3.3
   - **Work:**
@@ -143,7 +143,7 @@ flowchart LR
 
 ### 1.3 Phase 1 Services and Phase-1 Forgejo Backup Gate
 
-- [ ] **T1.9: Implement Podman Network, Blocky, and Caddy Quadlets (Exact Digests)**
+- [ ] **T1.9: Implement Podman Network, Blocky, and Caddy Quadlets (Exact Digests)** (`#12`)
   - **Files:** `host/quadlets/selfhosted.network`, `host/quadlets/blocky.container`, `host/config/blocky/config.yml.tmpl`, `host/quadlets/caddy.container`, `host/config/caddy/Caddyfile.tmpl`
   - **Traces:** `FR-NET-003`, `FR-NET-004`, `NFR-SEC-003`, `NFR-PRIV-001`; SDS §4.1, §4.2, §4.3; ADR-0016, ADR-0017
   - **Work:**
@@ -152,7 +152,7 @@ flowchart LR
     - Define `caddy.container` (`docker.io/library/caddy:2.11.9-alpine@sha256:...`, TCP `:80` and `:443` only, access logs disabled) and `Caddyfile.tmpl` with VPN-gated admin paths.
   - **Verification:** CI `caddy validate` and `/usr/libexec/podman/quadlet -dryrun`.
 
-- [ ] **T1.10: Implement Forgejo Rootless LTS, ntfy 2.x Declarative Auth, and Phase-1 Forgejo Restic Backup**
+- [ ] **T1.10: Implement Forgejo Rootless LTS, ntfy 2.x Declarative Auth, and Phase-1 Forgejo Restic Backup** (`#13`)
   - **Files:** `host/quadlets/forgejo.container`, `host/config/forgejo/app.ini.tmpl`, `host/quadlets/ntfy.container`, `host/config/ntfy/server.yml.tmpl`, `host/sbin/backup-to-s3.sh`, `host/config/restic/excludes`, `host/systemd/restic-backup.service`, `host/systemd/restic-backup.timer`
   - **Traces:** `FR-SVC-001`, `FR-SVC-005`, `NFR-SEC-003`, `NFR-BKP-001`; SDS §4.4, §4.5, §5.1; ADR-0007, ADR-0014, ADR-0015, ADR-0017
   - **Work:**
@@ -170,14 +170,14 @@ flowchart LR
 
 ## Phase 2: Stalwart 1.x Mail, Calendar, Contacts, and Amazon SES Integration
 
-- [ ] **T2.1: Enable Mail DNS Records & SES Identity in `DnsMailConstruct`**
+- [ ] **T2.1: Enable Mail DNS Records & SES Identity in `DnsMailConstruct`** (`#14`)
   - **Files:** `cdk/lib/constructs/dns-mail.ts`, `cdk/test/selfhost-stack.test.ts`
   - **Traces:** `FR-SVC-002`; SDS §2.8; ADR-0002, ADR-0010
   - **Work:**
     - Enable `enableMailDnsRecords: true`: apex `MX` (`10 mail.<domain>`), apex SPF `TXT`, `_dmarc` `TXT` (starting `p=none`), CalDAV/CardDAV/IMAPS/Submission `SRV` records, and `ses.EmailIdentity` with `mailFromDomain: bounce.<domain>` and Easy DKIM CNAMEs.
   - **Verification:** `cd cdk && npm test` asserting all mail Route 53 record sets and SES identity.
 
-- [ ] **T2.2: Implement Stalwart 1.x Quadlet, Declarative Plan, Online Backup, and Auto-Ban**
+- [ ] **T2.2: Implement Stalwart 1.x Quadlet, Declarative Plan, Online Backup, and Auto-Ban** (`#15`)
   - **Files:** `host/quadlets/stalwart.container`, `host/config/stalwart/config.json`, `host/config/stalwart/plan.ndjson.tmpl`, `host/bootstrap.sh`, `host/sbin/backup-to-s3.sh`
   - **Traces:** `FR-SVC-002`, `NFR-SEC-003`, `NFR-SEC-004`, `NFR-PRIV-001`, `NFR-BKP-001`; SDS §4.6, §5.1; ADR-0002, ADR-0009, ADR-0017
   - **Work:**
@@ -189,14 +189,14 @@ flowchart LR
 
 ## Phase 3: SFTPGo Cloud Drive, FreshRSS, Linkding, and Syncthing 2.x
 
-- [ ] **T3.1: Implement SFTPGo Quadlet and S3 Instance-Profile Configuration**
+- [ ] **T3.1: Implement SFTPGo Quadlet and S3 Instance-Profile Configuration** (`#16`)
   - **Files:** `host/quadlets/sftpgo.container`, `host/config/sftpgo/sftpgo.json.tmpl`
   - **Traces:** `FR-SVC-003`, `NFR-SEC-003`; SDS §4.7; ADR-0017
   - **Work:**
     - Define `sftpgo.container` (`docker.io/drakkan/sftpgo:v2.7.6@sha256:...`, `--memory=128m`) backed by `${bucketPrefix}-cloud-drive` via IMDSv2 hop limit `2`, WebDAV enabled, admin credentials from SSM, and SMTP via `stalwart:587`.
   - **Verification:** `/web/admin` returns `404` off-VPN and loads on-VPN; WebDAV upload creates an object in `${bucketPrefix}-cloud-drive`.
 
-- [ ] **T3.2: Implement FreshRSS, Linkding, and VPN-Only Syncthing 2.x Quadlets**
+- [ ] **T3.2: Implement FreshRSS, Linkding, and VPN-Only Syncthing 2.x Quadlets** (`#17`)
   - **Files:** `host/quadlets/freshrss.container`, `host/quadlets/linkding.container`, `host/quadlets/syncthing.container`, `host/config/syncthing/config.xml.tmpl`
   - **Traces:** `FR-SVC-006`, `FR-SVC-007`, `NFR-SEC-003`; SDS §4.7; ADR-0017
   - **Work:**
@@ -209,7 +209,7 @@ flowchart LR
 
 ## Phase 4: Ente Photos (Postgres, Server, Web) on S3
 
-- [ ] **T4.1: Implement Postgres, Ente Server, and Ente Web Quadlets and ADR-0003 IMDS Test**
+- [ ] **T4.1: Implement Postgres, Ente Server, and Ente Web Quadlets and ADR-0003 IMDS Test** (`#18`)
   - **Files:** `host/quadlets/postgres.container`, `host/quadlets/ente-museum.container`, `host/quadlets/ente-web.container`, `host/config/ente/museum.yaml.tmpl`, `specs/adr/0003-ente-s3-auth.md`
   - **Traces:** `FR-SVC-004`, `FR-STORAGE-002`, `FR-STORAGE-003`, `NFR-SEC-003`; SDS §4.8; ADR-0003, ADR-0012, ADR-0017
   - **Work:**
@@ -223,7 +223,7 @@ flowchart LR
 
 ## Phase 5: Health Timers, Client Docs, Runbooks, Verification, and Mandatory Go-Live Restore Drill
 
-- [ ] **T5.1: Implement Systemd Failure Alerting, Disk Check, Cert Check, and Podman Prune Units**
+- [ ] **T5.1: Implement Systemd Failure Alerting, Disk Check, Cert Check, and Podman Prune Units** (`#19`)
   - **Files:** `host/systemd/notify-ntfy@.service`, `host/systemd/disk-check.{service,timer}`, `host/systemd/cert-check.{service,timer}`, `host/systemd/podman-prune.{service,timer}`, `host/sbin/disk-check.sh`, `host/sbin/cert-check.sh`
   - **Traces:** `NFR-RES-001`, `NFR-OPS-001`, `NFR-OPS-002`; SDS §5.2
   - **Work:**
@@ -231,7 +231,7 @@ flowchart LR
     - Implement `disk-check.sh` (> 75% `/` or `/srv`), `cert-check.sh` (< 14 days Caddy/Stalwart certs), and weekly `podman image prune -af`.
   - **Verification:** `shellcheck` + manual trigger delivering an alert to ntfy `/alerts`.
 
-- [ ] **T5.2: Author Desktop and Mobile Client Reference Configurations**
+- [ ] **T5.2: Author Desktop and Mobile Client Reference Configurations** (`#20`)
   - **Files:** `clients/desktop/README.md`, `clients/desktop/ssh-secrets-config.example`, `clients/desktop/aws-sso-bedrock.ini.example`, `clients/desktop/bedrock-permission-set.json`, `clients/desktop/wg-split.conf.example`, `clients/desktop/wg-full.conf.example`, `clients/mobile/README.md`, `clients/mobile/termux-secrets-sync.md`
   - **Traces:** `FR-INFRA-006`, `FR-NET-001`, `FR-SVC-001`, `FR-SVC-008`; ADR-0001, ADR-0004, ADR-0011, ADR-0013
   - **Work:**
@@ -239,7 +239,7 @@ flowchart LR
     - Document mobile setup checklist (WireGuard, ntfy UnifiedPush, Ente Photos, Termux + secrets CLI with dedicated deploy key).
   - **Verification:** Review against ADR-0011 and `scripts/check-privacy.sh`.
 
-- [ ] **T5.3: Author Complete Operational Runbooks**
+- [ ] **T5.3: Author Complete Operational Runbooks** (`#21`)
   - **Files:** `docs/runbooks/deploy.md`, `docs/runbooks/ses-production.md`, `docs/runbooks/restore.md`, `docs/runbooks/replace-instance.md`, `docs/runbooks/lost-device.md`, `docs/runbooks/upgrade-major.md`, `docs/runbooks/rotate-secrets.md`
   - **Traces:** `FR-INFRA-004`, `NFR-BKP-002`, `NFR-SEC-001`, `NFR-OPS-001`, `NFR-OPS-003`; SDS §2.10, §5.1
   - **Work:**
@@ -252,20 +252,20 @@ flowchart LR
     - `rotate-secrets.md`: annual SES SMTP & optional IAM user key rotation via `seed-secrets.sh --force` + `deploy-host.sh`.
   - **Verification:** Markdown link check + walkthrough against `specs/requirements.md` and `specs/design.md`.
 
-- [ ] **T5.4: Implement End-to-End Post-Deploy Verification Script (`scripts/verify.sh`)**
+- [ ] **T5.4: Implement End-to-End Post-Deploy Verification Script (`scripts/verify.sh`)** (`#22`)
   - **Files:** `scripts/verify.sh`
   - **Traces:** `FR-INFRA-003`, `FR-INFRA-004`, `FR-NET-002`, `FR-NET-003`, `FR-NET-004`, `FR-SVC-002`, `NFR-BKP-001`, `NFR-OPS-004`; SDS §5.3
   - **Work:**
     - Automate public DNS checks (`1.1.1.1`), split-horizon DNS checks (`10.8.0.1`) across all `serviceHostnames`, external `nmap` 8-port verification, `nftables` reload + container port check, off-VPN (`404`) vs on-VPN (`200`/`302`) admin checks, TLS expiry (> 14 d), Chrony sync (`169.254.169.123`), and CloudWatch `VixygreyServer/BackupSuccess` alarm check.
   - **Verification:** `shellcheck scripts/verify.sh` and live execution green.
 
-- [ ] **T5.5: Production Cutover & Staging Validation**
+- [ ] **T5.5: Production Cutover & Staging Validation** (`#23`)
   - **Traces:** `FR-INFRA-006`; OVERVIEW §1.4
   - **Work:**
     - Run full deploy and `scripts/verify.sh` against staging (`cdk/config.staging.json`) or ARM test VM, then deploy production and verify all 12 containers + alarms green.
   - **Verification:** `scripts/verify.sh` exits `0` with all checks green.
 
-- [ ] **T5.6: Mandatory Go-Live Bare-Metal Restore Drill**
+- [ ] **T5.6: Mandatory Go-Live Bare-Metal Restore Drill** (`#24`)
   - **Traces:** `NFR-BKP-002`; OVERVIEW §1.4, §10.4
   - **Work:**
     - Before trusting the box with primary production data and secrets, execute `docs/runbooks/restore.md` onto a fresh EC2 instance from a nightly restic snapshot.

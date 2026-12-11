@@ -103,7 +103,7 @@ Roughly **$45–50/month** at us-west-2 on-demand prices for the base stack, plu
 ## Roadmap
 
 - [x] **Phase 0:** Decisions D1–D14 settled, ADRs (`ADR-0001`–`ADR-0017`), `requirements.md`, `design.md`, and `tasks.md` written ([`specs/`](./specs/adr/README.md))
-- [ ] **Phase 0.5:** GitHub Actions CI (`gitleaks`, privacy check, `shellcheck`, `nft`, `caddy validate`, Podman `quadlet -dryrun`, CDK tests), pre-commit hooks, and Renovate
+- [x] **Phase 0.5:** GitHub Actions CI (`gitleaks`, privacy check, `shellcheck`, `nft`, `caddy validate`, Podman `quadlet -dryrun`, CDK tests), pre-commit hooks, and Renovate
 - [ ] **Phase 1:** CDK core + Route 53 A records, host bootstrap, WireGuard, Blocky, Caddy, Forgejo rootless (secrets sync), ntfy 2.x, Phase-1 Forgejo restic backup
 - [ ] **Phase 2:** Stalwart 1.x + SES, mail DNS authentication, SES production access
 - [ ] **Phase 3:** SFTPGo, FreshRSS, Linkding, Syncthing 2.x
