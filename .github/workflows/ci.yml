@@ -189,3 +189,51 @@ jobs:
         with:
           args: --offline --no-progress --exclude-path 'cdk/node_modules' --exclude-path 'cdk/cdk.out' '**/*.md'
           fail: true
+
+  rust-agent:
+    name: Rust Host Agent (fmt, clippy, test, deny, audit)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: agent
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: agent
+
+      - name: Install cargo-deny and cargo-audit
+        uses: taiki-e/install-action@b1bff72f9b577aab3eca17ec2d85fb5926c2c457 # v2.90.19
+        with:
+          tool: cargo-deny,cargo-audit
+
+      - name: Format check
+        run: cargo fmt --check
+
+      - name: Clippy lint (-D warnings)
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Run unit and template integration tests
+        run: cargo test --locked
+
+      - name: Verify zero OpenSSL or native-tls dependency
+        run: |
+          if cargo tree | grep -Eq '(^|[[:space:]])(openssl|openssl-sys|native-tls) v'; then
+            echo "ERROR: OpenSSL or native-tls dependency detected in agent/" >&2
+            cargo tree | grep -E '(^|[[:space:]])(openssl|openssl-sys|native-tls) v'
+            exit 1
+          fi
+      - name: Run cargo-deny (licenses, advisories, bans, sources)
+        run: cargo deny check
+
+      - name: Run cargo-audit
+        run: cargo audit

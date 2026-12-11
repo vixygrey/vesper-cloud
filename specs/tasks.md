@@ -198,7 +198,7 @@ flowchart LR
     - Extend `renovate.json` to track `host/manifest/binaries.toml` and `agent/` Cargo dependencies.
   - **Verification:** `shellcheck -x`, `shfmt -d -i 2 -ci`, and checksum-mismatch negative test failing closed without writing to `/usr/local/bin/`.
 
-- [ ] **T2.5.2: Implement Rust Host Agent (`agent/`, `vixygrey-agent`), Cargo CI, and ARM64 Release Workflow** (`#40`)
+- [x] **T2.5.2: Implement Rust Host Agent (`agent/`, `vixygrey-agent`), Cargo CI, and ARM64 Release Workflow** (`#40`)
   - **Files:** `agent/Cargo.toml`, `agent/Cargo.lock`, `agent/deny.toml`, `agent/src/**`, `.github/workflows/ci.yml`, `.github/workflows/release-agent.yml`
   - **Traces:** `FR-HOST-001`, `NFR-SEC-005`; SDS §3.4; ADR-0018
   - **Work:**
