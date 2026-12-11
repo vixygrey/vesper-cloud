@@ -170,6 +170,21 @@
               ];
             assert serverCfg.services.caddy.httpPort == null;
             assert serverCfg.services.ntfy-sh.environmentFile == "/run/secrets/ntfy.env";
+            assert serverCfg.services.postgresql.enable == true;
+            assert serverCfg.services.postgresql.enableTCPIP == false;
+            assert serverCfg.services.postgresql.package.psqlSchema == "16";
+            assert serverCfg.services.postgresql.dataDir == "/srv/postgresql/16";
+            assert builtins.elem "ente" serverCfg.services.postgresql.ensureDatabases;
+            assert builtins.elem "miniflux" serverCfg.services.postgresql.ensureDatabases;
+            assert builtins.elem "atuin" serverCfg.services.postgresql.ensureDatabases;
+            assert serverCfg.services.miniflux.enable == true;
+            assert serverCfg.services.miniflux.config.LISTEN_ADDR == "127.0.0.1:${toString ports.loopback.miniflux}";
+            assert serverCfg.services.miniflux.adminCredentialsFile == "/run/secrets/miniflux-admin";
+            assert serverCfg.services.atuin.enable == true;
+            assert serverCfg.services.atuin.host == "127.0.0.1";
+            assert serverCfg.services.atuin.port == ports.loopback.atuin;
+            assert serverCfg.services.atuin.openRegistration == false;
+            assert serverCfg.services.atuin.openFirewall == false;
             pkgs.runCommand "check-server-invariants" { } ''
               echo "Evaluated vesperine NixOS config: ${builtins.unsafeDiscardStringContext serverCfg.system.build.toplevel.drvPath}" > "$out"
             '';
@@ -272,6 +287,84 @@
                 fi
 
                 echo "soft-serve pre-receive hook verified (FF allowed, force-push and branch deletion blocked)." > "$out"
+              '';
+
+          # Verify Miniflux Dracula-Sakura CSS sync script applies stylesheet once and is idempotent on re-run.
+          miniflux-theme-sync-idempotent =
+            let
+              syncBin = "${serverCfg.vesperine.miniflux.themeSyncScript}/bin/vesperine-miniflux-theme-sync";
+              expectedCss = serverCfg.vesperine.theme.minifluxCss;
+            in
+            pkgs.runCommand "check-miniflux-theme-sync-idempotent"
+              {
+                nativeBuildInputs = [ pkgs.python3 ];
+              }
+              ''
+                set -euo pipefail
+                python3 - "${syncBin}" "${expectedCss}" <<'PY'
+                import base64, http.server, json, os, subprocess, sys, threading
+
+                sync_bin, css_path = sys.argv[1], sys.argv[2]
+                expected_css = open(css_path, "r", encoding="utf-8").read()
+                state = {"theme": "system_serif", "stylesheet": "", "puts": 0}
+                expected_auth = "Basic " + base64.b64encode(b"owner:test-secret-pass").decode()
+
+                class Handler(http.server.BaseHTTPRequestHandler):
+                    def log_message(self, *args):
+                        pass
+                    def do_GET(self):
+                        if self.path == "/healthcheck":
+                            self.send_response(200)
+                            self.end_headers()
+                            self.wfile.write(b"OK")
+                            return
+                        if self.headers.get("Authorization") != expected_auth:
+                            self.send_response(401)
+                            self.end_headers()
+                            return
+                        if self.path == "/v1/me":
+                            body = json.dumps({"id": 1, "username": "owner", "theme": state["theme"], "stylesheet": state["stylesheet"]}).encode()
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/json")
+                            self.end_headers()
+                            self.wfile.write(body)
+                            return
+                        self.send_response(404)
+                        self.end_headers()
+                    def do_PUT(self):
+                        if self.headers.get("Authorization") != expected_auth or self.path != "/v1/users/1":
+                            self.send_response(403)
+                            self.end_headers()
+                            return
+                        length = int(self.headers.get("Content-Length", "0"))
+                        payload = json.loads(self.rfile.read(length).decode())
+                        state["theme"] = payload["theme"]
+                        state["stylesheet"] = payload["stylesheet"]
+                        state["puts"] += 1
+                        self.send_response(201)
+                        self.end_headers()
+
+                server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+                port = server.server_address[1]
+                thread = threading.Thread(target=server.serve_forever, daemon=True)
+                thread.start()
+                env = os.environ.copy()
+                env.update({
+                    "MINIFLUX_API_URL": f"http://127.0.0.1:{port}",
+                    "ADMIN_USERNAME": "owner",
+                    "ADMIN_PASSWORD": "test-secret-pass",
+                })
+                try:
+                    subprocess.run([sync_bin], env=env, check=True)
+                    assert state["puts"] == 1, f"expected 1 PUT on initial sync, got {state['puts']}"
+                    assert state["theme"] == "dark_sans_serif", state["theme"]
+                    assert state["stylesheet"] == expected_css, "stylesheet mismatch"
+                    subprocess.run([sync_bin], env=env, check=True)
+                    assert state["puts"] == 1, f"expected idempotent 0 PUTs on second sync, got {state['puts']}"
+                finally:
+                    server.shutdown()
+                PY
+                echo "Miniflux Dracula-Sakura CSS sync idempotency verified." > "$out"
               '';
         }
       );

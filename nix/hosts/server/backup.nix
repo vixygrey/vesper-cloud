@@ -77,6 +77,8 @@ let
       pkgs.coreutils
       pkgs.systemd
       pkgs.jq
+      pkgs.util-linux
+      config.services.postgresql.finalPackage
     ];
     text = ''
       set -Eeuo pipefail
@@ -134,7 +136,7 @@ let
       # 2. Shared PostgreSQL cluster dump (Ente, Miniflux, Atuin) when active
       BACKUP_DETAIL="dumping PostgreSQL cluster"
       if systemctl is-active --quiet postgresql.service && command -v pg_dumpall >/dev/null 2>&1; then
-        su -s /bin/sh postgres -c "pg_dumpall" | zstd -q -T0 -o "''${DUMP_DIR}/postgresql-all.sql.zst.tmp"
+        runuser -u postgres -- pg_dumpall | zstd -q -T0 -o "''${DUMP_DIR}/postgresql-all.sql.zst.tmp"
         mv "''${DUMP_DIR}/postgresql-all.sql.zst.tmp" "''${DUMP_DIR}/postgresql-all.sql.zst"
       fi
 

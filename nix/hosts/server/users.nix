@@ -28,8 +28,8 @@ let
       home = "/srv/caddy";
     };
     postgres = {
-      uid = 2006;
-      home = "/srv/postgresql";
+      uid = lib.mkForce 2006;
+      home = lib.mkForce "/srv/postgresql/16";
     };
     ente = {
       uid = 2007;
