@@ -109,7 +109,7 @@ flowchart LR
     - Attach standalone retained 40 GB gp3 encrypted `/srv` volume (`DlmSnapshot: daily`) and associate the retained Elastic IP.
   - **Verification:** CDK Jest assertions checking constant UserData (modifying a file under `host/` does not alter the LaunchTemplate resource), dual SSM ARN grant, explicit S3 `Deny`, IMDSv2 hop limit `2`, and zero `bedrock:*` permissions.
 
-- [ ] **T1.6: Implement `MonitoringConstruct`, `BudgetsConstruct`, Optional `SsoBedrockConstruct`, and Stack Wiring** (`#9`)
+- [x] **T1.6: Implement `MonitoringConstruct`, `BudgetsConstruct`, Optional `SsoBedrockConstruct`, and Stack Wiring** (`#9`)
   - **Files:** `cdk/lib/constructs/monitoring.ts`, `cdk/lib/constructs/budgets.ts`, `cdk/lib/constructs/sso-bedrock.ts`, `cdk/lib/selfhost-stack.ts`, `cdk/bin/app.ts`, `cdk/test/selfhost-stack.test.ts`
   - **Traces:** `FR-INFRA-006`, `NFR-OPS-002`, `NFR-OPS-003`; SDS §2.2, §2.9, §2.10, §5.4
   - **Work:**
