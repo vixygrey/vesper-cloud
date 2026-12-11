@@ -32,8 +32,6 @@ let
       handle @err502 {
         rewrite * /502.html
         file_server
-      }
-      rewrite * /maintenance.html
       file_server
     }
   '';
