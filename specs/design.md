@@ -694,9 +694,10 @@ keep-monthly = 6
 
 Per `ADR-0018` (C2), whichever reverse proxy is not currently active stays documented here as the tested fallback so switching back requires zero redesign:
 
-- **Caddy Fallback (`host/quadlets/caddy.container`, `host/config/caddy/Caddyfile.tmpl`):**
+- **Active Reverse Proxy: Caddy (`host/quadlets/caddy.container`, `host/config/caddy/Caddyfile.tmpl`):**
+  - Retained as active after the `T2.5.5` Ferron `2.8.1` PoC gate failed Criterion 8 (no offline config validation CLI; see `ADR-0018` `## Outcome`).
   - Image: `docker.io/library/caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0` (`64m` cap, `NET_BIND_SERVICE`, TCP `:80`/`:443` only, `protocols h1 h2`, no access logs).
   - Reusable `(vpn_only)` snippet (`not remote_ip 10.8.0.0/24` -> `404`), `(security_headers)` snippet, `/webdav*` routed to `sftpgo:8081`, and `header_up X-Forwarded-For {remote_host}` on `mail.${DOMAIN_NAME}`.
   - Validated in CI via `podman run --rm ... caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile`.
-- **Ferron Gated Candidate (`host/quadlets/ferron.container`, `host/config/ferron/ferron.kdl.tmpl`):**
-  - Authored and tested in `T2.5.5` against all 10 pass criteria in `ADR-0018`. Promoted to primary only after every criterion passes and is recorded in `ADR-0018` `## Outcome`.
+- **Deferred Rust Candidate: Ferron (`docker.io/ferronserver/ferron:2.8.1`):**
+  - Passed 9/10 `ADR-0018` criteria (`13.73 MB` RSS across 10 hostnames, TCP-peer `is_not_remote_ip` ignoring spoofed `X-Forwarded-For`, unbuffered streaming, SSE continuity, `301` DAV redirects, `protocols "h1" "h2"`, no access logs, distroless `linux/arm64` image), but failed Criterion 8 (no offline CLI config validator in `2.8.1`). Re-evaluate when upstream ships native config validation.
