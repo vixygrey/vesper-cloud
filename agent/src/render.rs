@@ -520,5 +520,13 @@ mod tests {
             .expect("nft");
         assert!(nft.contains("iifname \"ens5\""));
         assert!(!nft.contains("${"));
+
+        let rustic_cfg =
+            fs::read_to_string(sys_root.path().join("etc/rustic/vixygrey-server.toml"))
+                .expect("rustic profile");
+        assert!(rustic_cfg.contains("bucket = \"vg-000000-ec2-backups\""));
+        assert!(rustic_cfg.contains("region = \"us-west-2\""));
+        assert!(rustic_cfg.contains("endpoint = \"https://s3.us-west-2.amazonaws.com\""));
+        assert!(!rustic_cfg.contains("${"));
     }
 }

@@ -1,24 +1,29 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# Nightly encrypted S3 backup pipeline via restic (NFR-BKP-001, SDS §5.1).
+# Nightly encrypted S3 backup pipeline via rustic + independent weekly restic check
+# (NFR-BKP-001, SDS §5.1, ADR-0018 C1).
 # Shipped in Phase 1 so the Forgejo secrets repository is backed up from day one,
 # and automatically includes Phase 2-4 application dumps as services come online.
 #
 # Reliability invariants:
-# - Never auto-initializes the restic repo (one-time runbook step prevents masking IAM/network errors).
+# - Never auto-initializes the repository (one-time runbook step prevents masking IAM/network errors).
 # - Runs under systemd-inhibit (--what=shutdown) so unattended-upgrades cannot interrupt prune.
-# - Alerts via ntfy loopback (http://127.0.0.1:2586/alerts) so Caddy TLS redirects never drop alerts.
+# - Uses rustic (/etc/rustic/vixygrey-server.toml, OpenDAL S3 IMDSv2) for backup + forget/prune.
+# - Retains Ubuntu apt restic for independent weekly 5% data integrity checks on the same repo format.
+# - Publishes CloudWatch heartbeat and ntfy loopback alerts via vixygrey-agent (zero host AWS CLI/curl).
 # - Uses Stalwart 1.x online RocksDB checkpoint backup (zero mail downtime).
 
 # shellcheck source=/dev/null
 source /etc/vixygrey-server/host.env
-# shellcheck source=/dev/null
-source /etc/vixygrey-server/secrets/ntfy-alert.env
 if [[ -f /etc/vixygrey-server/secrets/stalwart.env ]]; then
   # shellcheck source=/dev/null
   source /etc/vixygrey-server/secrets/stalwart.env
 fi
+
+AGENT_BIN="/usr/local/bin/vixygrey-agent"
+RUSTIC_BIN="/usr/local/bin/rustic"
+RUSTIC_PROFILE="/etc/rustic/vixygrey-server.toml"
 
 export RESTIC_REPOSITORY="s3:https://s3.${AWS_REGION}.amazonaws.com/${BUCKET_PREFIX}-ec2-backups"
 export RESTIC_PASSWORD_FILE="/etc/vixygrey-server/secrets/restic.password"
@@ -31,15 +36,13 @@ notify_ntfy() {
   local priority="$1"
   local title="$2"
   local msg="$3"
-  if [[ -z "${NTFY_TOKEN:-}" ]]; then
+  if [[ ! -x "${AGENT_BIN}" || ! -f /etc/vixygrey-server/secrets/ntfy-alert.env ]]; then
     return 0
   fi
-  curl -fsS --max-time 10 \
-    -H "Authorization: Bearer ${NTFY_TOKEN}" \
-    -H "Title: ${title}" \
-    -H "Priority: ${priority}" \
-    -d "${msg}" \
-    "http://127.0.0.1:2586/alerts" >/dev/null || true
+  "${AGENT_BIN}" notify \
+    --priority "${priority}" \
+    --title "${title}" \
+    --message "${msg}" >/dev/null || true
 }
 
 on_exit() {
@@ -50,9 +53,8 @@ on_exit() {
 }
 trap on_exit EXIT
 
-# 1. Verify repository is initialized and reachable (NEVER auto-init)
-restic snapshots --latest 1 >/dev/null
-
+# 1. Verify repository is initialized and reachable via rustic (NEVER auto-init)
+"${RUSTIC_BIN}" -P "${RUSTIC_PROFILE}" snapshots >/dev/null
 # 2. Application-consistent SQLite dumps (Forgejo, ntfy, SFTPGo, Linkding, FreshRSS, Syncthing 2.x)
 for db_pair in \
   "forgejo:/srv/forgejo/data/forgejo.db" \
@@ -102,24 +104,20 @@ fi
 
 sync
 
-# 5. Restic snapshot and retention
-restic backup /srv /etc/wireguard /etc/containers/systemd /etc/vixygrey-server \
-  --exclude-file=/etc/vixygrey-server/config/restic/excludes \
-  --tag automated
+# 5. Rustic snapshot and retention (keep-daily=7, keep-weekly=4, keep-monthly=6, prune=true)
+"${RUSTIC_BIN}" -P "${RUSTIC_PROFILE}" backup
+"${RUSTIC_BIN}" -P "${RUSTIC_PROFILE}" forget
 
-restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
-
-# 6. Weekly 5% data integrity verification (Sundays)
+# 6. Independent weekly 5% data integrity verification via apt restic (Sundays)
 if [[ "$(date -u +%u)" == "7" ]]; then
   restic check --read-data-subset=5%
 fi
 
-# 7. Publish CloudWatch heartbeat metric and low-priority ntfy notification
-aws cloudwatch put-metric-data \
-  --region "${AWS_REGION}" \
-  --namespace "VixygreyServer" \
-  --metric-name "BackupSuccess" \
-  --value 1
+# 7. Publish CloudWatch heartbeat metric and low-priority ntfy notification via vixygrey-agent
+"${AGENT_BIN}" metric put \
+  --name "BackupSuccess" \
+  --value 1 \
+  --unit "Count"
 
 BACKUP_OK=1
-notify_ntfy "low" "Backup Succeeded" "Nightly restic snapshot completed for ${DOMAIN_NAME}"
+notify_ntfy "low" "Backup Succeeded" "Nightly rustic snapshot completed for ${DOMAIN_NAME}"
