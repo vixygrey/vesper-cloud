@@ -100,7 +100,7 @@ flowchart LR
     - Implement `DnsMailConstruct` so Phase 1 always creates Route 53 `A` records for all `config.serviceHostnames` (enabling Phase 1 Caddy ACME for `git.` and `ntfy.`), while gating MX/SPF/DMARC/SRV/SES behind `enableMailDnsRecords` for Phase 2.
   - **Verification:** CDK Jest assertions verifying SSM bundle URI parameter, `ses-smtp-relay` policy, and all `serviceHostnames` A records.
 
-- [ ] **T1.5: Implement `ComputeConstruct` (`t4g.medium`, Dual-ARN SSM IAM Role, Constant UserData, `/srv` Volume)** (`#8`)
+- [x] **T1.5: Implement `ComputeConstruct` (`t4g.medium`, Dual-ARN SSM IAM Role, Constant UserData, `/srv` Volume)** (`#8`)
   - **Files:** `cdk/lib/constructs/compute.ts`
   - **Traces:** `FR-INFRA-004`, `FR-INFRA-005`, `FR-SVC-008`, `NFR-SEC-002`; SDS §2.7; ADR-0002, ADR-0004, ADR-0005, ADR-0008
   - **Work:**
