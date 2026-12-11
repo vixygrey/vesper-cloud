@@ -42,12 +42,13 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `FR-INFRA-001`: Declarative Multi-Stack CDK Application
 - **Priority:** Must
 - **References:** SDS §2.1, §2.2; ADR-0010, ADR-0012
-- **Description:** The AWS infrastructure must be defined in a TypeScript AWS CDK v2 application (`cdk/`) reading typed configuration from `cdk/config.json` (or an alternate file via `--context configFile=...`, such as `cdk/config.staging.json`). Configuration fields include `accountId`, `domainName`, `bucketPrefix`, `awsRegion`, `sesRegion`, `replicaRegion`, `alertEmail`, `serviceHostnames`, `vpnPeers`, `bedrockRegions`, `monthlyCostBudgetUsd`, and `monthlyBedrockBudgetUsd`. It must synthesize two stacks:
+- **Description:** The AWS infrastructure must be defined in a TypeScript AWS CDK v2 application (`cdk/`) reading typed configuration from `cdk/config.json` (or an alternate file via `--context configFile=...`, such as `cdk/config.staging.json`). Configuration fields include `accountId`, `domainName`, `bucketPrefix`, `awsRegion`, `sesRegion`, `replicaRegion`, `alertEmail`, `serviceHostnames`, `vpnPeers`, `bedrockRegions`, `monthlyCostBudgetUsd`, and `monthlyBedrockBudgetUsd`. It must synthesize three stacks:
   1. `VixygreyServerStack` deployed to `us-west-2`.
-  2. `VixygreyServerReplicaStack` deployed to `us-east-2` owning the cross-region photo replica bucket.
+  2. `VixygreyServerReplicaStack` deployed to `us-east-2` owning the cross-region photo and drive replica buckets.
+  3. `VixygreyServerHealthStack` deployed to `us-east-1` owning the 3 Route 53 public endpoint health checks, their `us-east-1` CloudWatch alarms, and a `us-east-1` SNS alert topic subscribed to `alertEmail`.
 - **Acceptance Criteria:**
   - `npx cdk synth` succeeds without warnings or unresolved environment tokens.
-  - `npx cdk deploy --all` provisions both stacks idempotently from a bootstrapped AWS account.
+  - `npx cdk deploy --all` provisions all three stacks idempotently from a bootstrapped AWS account.
 
 #### `FR-INFRA-002`: Single-AZ NAT-less IPv4 VPC with S3 Gateway Endpoint
 - **Priority:** Must
@@ -75,7 +76,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **References:** SDS §2.7, §3.1; ADR-0005, ADR-0008, ADR-0020
 - **Description:** `ComputeConstruct` must launch a `t4g.medium` (2 vCPU, 4 GiB RAM, ARM64) instance using the private flake-built NixOS ARM64 AMI ID recorded in `cdk/config.json` (placeholder `ami-0123456789abcdef0` in examples; never relying on public NixOS AMIs that expire after 90 days). The launch template must enforce:
   - `requireImdsv2: true`
-  - `httpPutResponseHopLimit: 2` (for any loopback-only OCI containers needing IMDSv2 credentials)
+  - `httpPutResponseHopLimit: 1` (tightened from `2` because zero OCI containers run on the host; re-raise to `2` only if an OCI container needing IMDSv2 is ever introduced)
   - `creditSpecification: unlimited`
   - Encrypted **30 GB** `gp3` root volume (`/dev/xvda` / `/dev/nvme0n1`) for `/nix` store and system generations
   - Empty or constant UserData (never interpreted as Nix config; `virtualisation.amazon-init.enable = false` inside the AMI)
@@ -203,7 +204,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **Description:** Blocky (`services.blocky`) must run on `10.8.0.1:53` (TCP/UDP) ordered after `wg0`. A single canonical hostname list tagged `public` or `vpn` generates both Route 53 public A records and Blocky's `customDNS` map:
   - **Public (`public` tag -> Route 53 A record + Blocky `10.8.0.1`):** `mail`, `ntfy` (plus optional HTTPS `autoconfig` if needed; MX, SPF, DKIM, DMARC, SRV also in Route 53).
   - **VPN-only (`vpn` tag -> Blocky `10.8.0.1` only; zero public Route 53 A records):** `git`, `rss`, `photos-api`, `atuin`.
-  - Removed public records: `git`, `rss`, `photos-api`, `files`, `photos`, `albums`, `links` must not exist in Route 53.
+  - Removed/excluded public records: `git`, `rss`, `photos-api`, `atuin`, `files`, `photos`, `albums`, `links` must not exist in Route 53.
   Upstream resolvers must use DNS-over-HTTPS (Quad9 primary, Cloudflare secondary) with ad/tracker blocklists enabled.
 - **Acceptance Criteria:**
   - Every public and VPN hostname resolves to `10.8.0.1` via `dig @10.8.0.1`.
@@ -215,11 +216,11 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **References:** SDS §4.3, Appendix A; ADR-0016, ADR-0018, ADR-0020, ADR-0021
 - **Description:** The reverse proxy (`services.caddy` with Route 53 DNS-01 via `pkgs.caddy.withPlugins` or NixOS `security.acme` `dnsProvider = "route53"`, and `httpPort = null`; Ferron deferred in SDS Appendix A) must terminate HTTPS strictly on `:443/tcp` (no port `80`, no UDP `443`) using a **wildcard `*.<domain>` certificate** (plus apex if needed) obtained via ACME DNS-01 on Route 53 using the same `_acme-challenge.*` `TXT`-only IAM scope as Stalwart. Client IP matching must derive strictly from the TCP peer (spoofed `X-Forwarded-For` headers never satisfy the VPN allowlist). Routing rules must enforce:
   - **Public hosts (with VPN-gated admin paths returning `404` off-VPN):**
-    - `mail.<domain>`: allowlist only `/.well-known/*`, `/jmap*`, `/dav/*`, and `/auth/*` off-VPN (plus `301` redirects from `/.well-known/caldav` and `/.well-known/carddav` to Stalwart DAV paths); restrict Stalwart web admin (`/admin*`, `/`) to `10.8.0.0/24`.
+    - `mail.<domain>`: allowlist only `/.well-known/*`, `/jmap*`, `/dav/*`, `/auth/*`, and `/healthz/live` (unauthenticated Stalwart liveness probe for Route 53 health check) off-VPN (plus `301` redirects from `/.well-known/caldav` and `/.well-known/carddav` to Stalwart DAV paths); restrict Stalwart web admin (`/admin*`, `/`) to `10.8.0.0/24`.
     - `ntfy.<domain>`: public for UnifiedPush and token-authenticated agent/alert delivery (supporting long-lived WebSocket/SSE streams >= 1 hour).
   - **VPN-only hosts (return `404` for any client outside `10.8.0.0/24`):**
     - `git.<domain>` -> `soft-serve` HTTP (`127.0.0.1:23232`, HTTPS Git for clients such as Obsidian mobile).
-    - `rss.<domain>` -> Miniflux (`127.0.0.1:8080`).
+    - `rss.<domain>` -> Miniflux (`127.0.0.1:8081`; Stalwart HTTP owns `127.0.0.1:8080`, enforced by `nix/lib/ports.nix`).
     - `photos-api.<domain>` -> Ente `museum` API (`127.0.0.1:8082`, unbuffered streaming uploads/downloads).
     - `atuin.<domain>` -> Atuin sync server (`127.0.0.1:8888`).
   - Static Dracula-Sakura HTML error pages (`403`, `404`, `502`, maintenance) generated from `palette.json` with zero external assets.
@@ -272,19 +273,18 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `FR-SVC-005`: `ntfy` Push Notifications, UnifiedPush Distributor, and `agents` / `digest` Topics
 - **Priority:** Must
 - **References:** SDS §4.5; ADR-0020, ADR-0021
-- **Description:** Native `services.ntfy-sh` (`2.38.3`) must serve public `https://ntfy.<domain>` via the reverse proxy and bind loopback `127.0.0.1:2586` for local host alerts. State lives in SQLite under `/srv/ntfy`. Declarative auth config enforces `auth-default-access: deny-all` with:
+- **Description:** Native `services.ntfy-sh` (`2.38.3`) must serve public `https://ntfy.<domain>` via the reverse proxy and bind loopback `127.0.0.1:2586` for local host alerts. State lives in SQLite under `/srv/ntfy`. Because `ntfy` validates access tokens in plaintext (only passwords are bcrypt), all `NTFY_AUTH_USERS`, `NTFY_AUTH_ACCESS`, and `NTFY_AUTH_TOKENS` values are delivered via `services.ntfy-sh.environmentFile = "/run/secrets/ntfy.env"` (never in `services.ntfy-sh.settings` or `/nix/store`), enforcing `auth-default-access: deny-all` with:
   - `*:up*:write-only` for anonymous UnifiedPush delivery.
-  - `server` user with write-only access to `alerts` and `digest` (token from `/run/secrets/ntfy-server-token`).
-  - Dedicated `agents` topic (`ADR-0021` §6.2) with a **write-only desktop token** (stored in the owner's secret manager, never on the server) and read access for the owner's phone user. Convention: project-prefixed titles, priorities `default` (done), `high` (needs input), `urgent` (failed), tags 🌸 `cherry_blossom` (done / digest), ❓ (needs input), 🦇 `bat` (failed), and optional click URL.
+  - `server` user with write-only access to `alerts` and `digest` (token from `/vixygrey-server/secrets/ntfy/server_token`).
+  - `desktop` user with write-only access strictly to `agents` and `alerts` (covering both AI harness pushes and desktop `rclone bisync` failure notifications; revocable token stored in `/vixygrey-server/secrets/ntfy/desktop_token`, never in Git or `/nix/store`, with the client's copy in the owner's secret manager) and read access for the owner's phone user. Convention: project-prefixed titles, priorities `default` (done), `high` (needs input), `urgent` (failed), tags 🌸 `cherry_blossom` (done / digest), ❓ (needs input), 🦇 `bat` (failed), and optional click URL.
 - **Acceptance Criteria:**
   - Unauthenticated reads or writes to arbitrary topics are rejected (`HTTP 401`/`403`).
   - Unauthenticated `POST` to `/up1234567890` succeeds for UnifiedPush delivery.
-  - Authenticated `POST` to `http://127.0.0.1:2586/alerts` and `/digest` using the `server` token, and external `POST` to `https://ntfy.<domain>/agents` using the write-only desktop agent token, deliver notifications with the configured tags and priorities.
-
+  - Authenticated `POST` to `http://127.0.0.1:2586/alerts` and `/digest` using the `server` token, and external `POST` to `https://ntfy.<domain>/agents` and `/alerts` using the write-only `desktop` token, deliver notifications with the configured tags and priorities; zero tokens appear in `/nix/store`.
 #### `FR-SVC-006`: Miniflux VPN-Only RSS Reader (Replacing FreshRSS; Linkding Dropped)
 - **Priority:** Must
 - **References:** SDS §4.7; ADR-0020, ADR-0021
-- **Description:** Native `services.miniflux` (`2.3.6`) must serve RSS exclusively over WireGuard at `https://rss.<domain>` (`127.0.0.1:8080`), using its own database and role on the shared pinned `services.postgresql` (`postgresql_16`, Unix socket `/run/postgresql`) and loading admin credentials from `/run/secrets/miniflux-admin` (`adminCredentialsFile`). Miniflux must expose its native API (desktop client) alongside Fever and Google Reader APIs (mobile client). A post-switch provisioning step must idempotently apply the Nix-generated Dracula-Sakura custom stylesheet to the owner's user via the Miniflux API. Linkding is dropped (bookmarks live in the Obsidian vault).
+- **Description:** Native `services.miniflux` (`2.3.6`) must serve RSS exclusively over WireGuard at `https://rss.<domain>` (`127.0.0.1:8081`, distinct from Stalwart HTTP `:8080`), using its own database and role on the shared pinned `services.postgresql` (`postgresql_16`, Unix socket `/run/postgresql`) and loading admin credentials from `/run/secrets/miniflux-admin` (`adminCredentialsFile`). Miniflux must expose its native API (desktop client) alongside Fever and Google Reader APIs (mobile client). A post-switch provisioning step must idempotently apply the Nix-generated Dracula-Sakura custom stylesheet to the owner's user via the Miniflux API. Linkding is dropped (bookmarks live in the Obsidian vault).
 - **Acceptance Criteria:**
   - Desktop client syncs feeds over VPN via Miniflux's native API; mobile client syncs via Fever or Google Reader API.
   - Off-VPN requests to `rss.<domain>` return `404`; `links.<domain>` does not exist.
@@ -315,7 +315,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **Priority:** Must
 - **References:** SDS §3.4, §5.2; ADR-0018, ADR-0020, ADR-0021
 - **Description:** The repository's Rust crate (`agent/`, static `aarch64-unknown-linux-musl` binary packaged via Nix as **`yozakura`**, rustls-only with zero OpenSSL and redacting `Debug` secret types) must provide three subcommands:
-  1. `yozakura secrets`: Fetch `/vixygrey-server/*` recursively from SSM Parameter Store (paginated, decrypted) and atomically materialize each secret to tmpfs `/run/secrets/<name>` (`0400`, owned by the consuming pinned service user).
+  1. `yozakura secrets`: Fetch `/vixygrey-server/secrets/*` recursively from SSM Parameter Store (paginated, decrypted, isolated from CI-writable `/vixygrey-server/deploy/*`) and atomically materialize each secret to tmpfs `/run/secrets/<name>` (`0400`, owned by the consuming pinned service user).
   2. `yozakura digest`: Executed weekly by a NixOS systemd timer (Sunday evening owner time, expressed in UTC) to post a Markdown report to ntfy topic `digest` (🌸 `cherry_blossom` tag, `default` priority) covering: last backup snapshot timestamp/size + weekly `rustic`/`restic` verify result, `/` & `/srv` & `/nix/store` usage, wildcard and Stalwart cert days-to-expiry, CloudWatch alarm states, Cost Explorer month-to-date spend and forecast highlighting AWS Marketplace / Bedrock (`H3`), S3 `BucketSizeBytes`, current NixOS generation & flake revision, and whether a `flake.lock` update PR is open. Uses read-only instance-role IAM grants `ce:GetCostAndUsage`, `ce:GetCostForecast`, `cloudwatch:GetMetricData`, and `cloudwatch:DescribeAlarms`.
   3. `yozakura motd`: Generates the dynamic plain-ANSI login screen on SSH sessions (`10.8.0.1:2222`): 🌸 header, service up/down status (rose = up, red = down), last backup age, disk usage, and current NixOS generation (no images).
 - **Acceptance Criteria:**
@@ -323,17 +323,17 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - Manual invocation of `yozakura digest` delivers a complete Markdown summary to ntfy topic `digest`.
   - Logging into `yozakura` over `10.8.0.1:2222` renders the plain-ANSI `yozakura motd` summary cleanly.
 
-#### `FR-OPS-002`: Route 53 Public Endpoint Health Checks
+#### `FR-OPS-002`: Route 53 Public Endpoint Health Checks (`VixygreyServerHealthStack` in `us-east-1`)
 - **Priority:** Must
-- **References:** SDS §2.9; ADR-0021
-- **Description:** `MonitoringConstruct` must provision three Route 53 health checks monitoring the only public endpoints, each paired with a CloudWatch alarm (in `us-east-1` per AWS Route 53 health-check metric rules, or forwarded to the SNS alert topic):
-  1. HTTPS health check on `https://mail.<domain>/.well-known/jmap` (or Stalwart public JMAP well-known path).
+- **References:** SDS §2.2, §2.9; ADR-0021
+- **Description:** `VixygreyServerHealthStack` (deployed to `us-east-1`, where Route 53 publishes health-check CloudWatch metrics) must provision three Route 53 health checks monitoring the only public endpoints, each paired with a `us-east-1` CloudWatch alarm routing to a `us-east-1` SNS topic subscribed to `alertEmail`:
+  1. HTTPS health check on `https://mail.<domain>/healthz/live` (unauthenticated Stalwart liveness probe returning `200`, explicitly allowlisted in Caddy).
   2. TCP health check on `mail.<domain>:25`.
   3. HTTPS health check on `https://ntfy.<domain>/v1/health`.
   VPN-only services remain monitored internally via `OnFailure=notify-ntfy@%n.service` and `yozakura digest`.
 - **Acceptance Criteria:**
-  - CDK Jest tests assert all three Route 53 health checks and their SNS-wired alarms synthesize cleanly.
-  - All three health checks report `Healthy` after Phase 2 deployment.
+  - CDK Jest tests assert `VixygreyServerHealthStack` synthesizes in `us-east-1` with all three Route 53 health checks (`/healthz/live`, TCP `25`, `/v1/health`), CloudWatch alarms, and SNS email subscription.
+  - All three health checks report `Healthy` after deployment (verified on staging).
 
 #### `FR-THEME-001`: Dracula-Sakura Theme and `yozakura` Host Identity
 - **Priority:** Must
@@ -371,7 +371,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `NFR-SEC-001`: Zero Plaintext Secrets or Identifying Metadata in Repository
 - **Priority:** Must
 - **References:** AGENTS.md §2; SDS §2.5, §3.3, §5.3; ADR-0020, ADR-0021
-- **Description:** No secret, private key, password, token, real domain name, real AWS account ID, Elastic IP, private AMI ID, or hosted zone ID may appear in CDK source code, Nix flake files, client examples, commits, or PR descriptions (and no `sops-nix`/`agenix` encrypted blobs in this public repo). All server secrets must be seeded once into AWS SSM Parameter Store as `SecureString` parameters under `/vixygrey-server/*` via `scripts/seed-secrets.sh` (without printing secrets to terminal scrollback), and materialized at boot by `selfhost-secrets.service` (`yozakura secrets`) into tmpfs `/run/secrets/` with permissions `0400` owned by each consuming pinned service user. All local generated key material and rendered WireGuard client profiles must live exclusively under `.secrets/` (gitignored).
+- **Description:** No secret, private key, password, token, real domain name, real AWS account ID, Elastic IP, private AMI ID, or hosted zone ID may appear in CDK source code, Nix flake files, client examples, commits, or PR descriptions (and no `sops-nix`/`agenix` encrypted blobs in this public repo). All server secrets must be seeded once into AWS SSM Parameter Store as `SecureString` parameters under `/vixygrey-server/secrets/*` (isolated from CI-writable `/vixygrey-server/deploy/*`) via `scripts/seed-secrets.sh` (without printing secrets to terminal scrollback), and materialized at boot by `selfhost-secrets.service` (`yozakura secrets`) into tmpfs `/run/secrets/` with permissions `0400` owned by each consuming pinned service user. All local generated key material and rendered WireGuard client profiles must live exclusively under `.secrets/` (gitignored).
 - **Acceptance Criteria:**
   - CI `gitleaks` and `scripts/check-privacy.sh` pass with zero findings on every commit and PR.
   - Every file under `/run/secrets/` on the host lives on `tmpfs` with mode `0400` and matches its consuming service user.
@@ -381,10 +381,10 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **References:** SDS §2.7
 - **Description:** `EC2-VixygreyServer-Role` must:
   1. Include an explicit `Deny` policy statement for `s3:DeleteObjectVersion`, `s3:PutBucketVersioning`, `s3:PutLifecycleConfiguration`, `s3:PutBucketPolicy`, and `s3:DeleteBucket` across all three server-accessed primary buckets (`ente-photos`, `mail-blobs`, `ec2-backups`), hold read-only access to `${bucketPrefix}-nix-cache`, and hold **zero** access to `${bucketPrefix}-drive`, `${bucketPrefix}-drive-replica`, `${bucketPrefix}-archive`, or `${bucketPrefix}-ente-photos-replica`.
-  2. Grant `ssm:GetParametersByPath` / `ssm:GetParameter(s)` on **both** `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server` and `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/*` (required by AWS IAM for `--path /vixygrey-server`).
+  2. Grant `ssm:GetParametersByPath` / `ssm:GetParameter(s)` on **both** `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/secrets` and `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/secrets/*` (for `yozakura secrets`), plus `ssm:GetParameter` on `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/deploy/system-path` (for `Selfhost-Switch`), isolating CI-writable deploy parameters from `/run/secrets`.
 - **Acceptance Criteria:**
   - Attempting `aws s3api delete-object --bucket ${bucketPrefix}-ec2-backups --key <k> --version-id <v>` from the EC2 instance fails with an explicit deny error.
-  - `aws ssm get-parameters-by-path --path /vixygrey-server --recursive --with-decryption` succeeds from the EC2 instance.
+  - `aws ssm get-parameters-by-path --path /vixygrey-server/secrets --recursive --with-decryption` succeeds from the EC2 instance and excludes `/vixygrey-server/deploy/system-path`.
 
 #### `NFR-SEC-003`: Native NixOS Service Policy (Zero OCI Containers by Default)
 - **Priority:** Must
@@ -414,7 +414,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **Priority:** Must
 - **References:** SDS §2.11, §4.9; ADR-0004, ADR-0013, ADR-0019
 - **Description:** Client devices must access S3 buckets with narrow, revocable credentials and strict offline key custody:
-  1. **Desktop IAM Identity Center:** Provision two permission sets alongside `BedrockInvoke`: `DriveSync` (`s3:ListBucket`, `GetObject`, `PutObject`, `DeleteObject`, `AbortMultipartUpload`, `ListBucketMultipartUploads` on `${bucketPrefix}-drive` only; explicit `Deny` on `s3:DeleteObjectVersion`, `PutBucket*`, `PutLifecycleConfiguration`, `PutBucketVersioning`) and `ArchiveWrite` (`s3:ListBucket`, `PutObject`, `GetObject`, `RestoreObject`, `AbortMultipartUpload` on `${bucketPrefix}-archive` only; explicit `Deny` on `s3:DeleteObject*`, `PutObjectRetention`, `BypassGovernanceRetention`, `PutBucket*`). `rclone` uses `env_auth = true` with the AWS SSO profile (verified on AWS SDK for Go v2; `aws configure export-credentials` documented as fallback).
+  1. **Desktop IAM Identity Center:** Provision two permission sets alongside `BedrockInvoke`: `DriveSync` (`s3:ListBucket`, `GetObject`, `PutObject`, `DeleteObject`, `AbortMultipartUpload`, `ListBucketMultipartUploads` on `${bucketPrefix}-drive` only; explicit `Deny` on `s3:DeleteObjectVersion`, `PutBucket*`, `PutLifecycleConfiguration`, `PutBucketVersioning`) and `ArchiveWrite` (`s3:ListBucket`, `ListBucketMultipartUploads`, `PutObject`, `GetObject`, `RestoreObject`, `AbortMultipartUpload` on `${bucketPrefix}-archive` only; explicit `Deny` on `s3:DeleteObject*`, `PutObjectRetention`, `BypassGovernanceRetention`, `PutBucket*`). `rclone` uses `env_auth = true` with the AWS SSO profile (verified on AWS SDK for Go v2; `aws configure export-credentials` documented as fallback).
   2. **Phone (Termux):** Prefer IAM Identity Center device-code login (`DriveSync` only). If interactive re-login proves unworkable on mobile, a dedicated IAM user `vixygrey-server-phone-drive` scoped solely to the `DriveSync` policy (zero archive or replica access) is permitted as a documented exception, with its key stored only in the phone's secret manager entry, rotated every 90 days, and revoked via the lost-device runbook.
   3. **Crypt & History Key Custody:** Separate passwords and salts for `drive-crypt` and `archive-crypt`, plus the client-side **Atuin** shell history encryption key (`ADR-0021`), must be stored in the Git-synced secret manager AND backed up in offline physical/hardware escrow alongside the `rustic`/`restic` repository password. None of these client keys may ever be written to AWS SSM Parameter Store or the EC2 host.
 - **Acceptance Criteria:**
@@ -542,10 +542,10 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 
 | Req ID | Summary | Design Section | ADR | Verification Method |
 |---|---|---|---|---|
-| `FR-INFRA-001` | Multi-stack CDK (`us-west-2` + `us-east-2`) | §2.1, §2.2 | ADR-0010, ADR-0012 | `cdk synth` / `cdk deploy --all` |
+| `FR-INFRA-001` | Multi-stack CDK (`us-west-2` main + `us-east-2` replica + `us-east-1` health) | §2.1, §2.2 | ADR-0010, ADR-0012, ADR-0021 | `cdk synth` / `cdk deploy --all` |
 | `FR-INFRA-002` | Single-AZ NAT-less IPv4 VPC + S3 Endpoint | §2.3 | ADR-0006 | CDK unit test + VPC route check |
 | `FR-INFRA-003` | Retained EIP + 6-port Security Group (TCP `25,443,465,587,993` + UDP `51820`; no `22`/`80`) | §2.3 | ADR-0006, ADR-0021 | `scripts/verify.sh` (`nmap`) |
-| `FR-INFRA-004` | `t4g.medium`, custom NixOS AMI, 30 GB root, IMDSv2 hop=2, `/srv` by label | §2.7, §3.1 | ADR-0005, ADR-0008, ADR-0020 | `amazon-init` off + IMDS + `/srv` label mount check |
+| `FR-INFRA-004` | `t4g.medium`, custom NixOS AMI, 30 GB root, IMDSv2 hop=1, `/srv` by label | §2.7, §3.1 | ADR-0005, ADR-0008, ADR-0020 | `amazon-init` off + IMDS + `/srv` label mount check |
 | `FR-INFRA-006` | Staging config support + IAM Identity Center permission sets | §2.1, §2.11, §5.4 | ADR-0004, ADR-0019 | `cdk synth -c configFile=...` |
 | `FR-HOST-001` | Flake-defined NixOS host (`nixos-26.11`), custom AMI, pinned UIDs/GIDs | §3.1 | ADR-0020 | `nix flake check`, `statix`, `deadnix`, AMI boot test |
 | `FR-HOST-002` | CI ARM64 build, signed S3 binary cache, OIDC + `Selfhost-Switch` deploy | §2.12, §3.1 | ADR-0020 | Merge-to-`main` pull switch + signature rejection check |
@@ -568,10 +568,10 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 | `FR-SVC-009` | Atuin (`services.atuin`, VPN-only `atuin.`) on shared PostgreSQL + `openRegistration = false` | §4.9 | ADR-0020, ADR-0021 | Shell history sync over VPN + registration closed |
 | `FR-CLIENT-001` | Zero-knowledge `rclone crypt` desktop bisync, media mount, archive & Termux | §2.11, §4.11 | ADR-0013, ADR-0019 | Encrypted object inspection, bisync `--resync`, archive restore |
 | `FR-OPS-001` | Unified `yozakura` Rust host binary (`secrets`, `digest`, `motd`) + CE/CW read-only IAM | §3.4, §5.2 | ADR-0018, ADR-0020, ADR-0021 | `cargo test`/`deny`/`audit` + `digest` ntfy + SSH MOTD |
-| `FR-OPS-002` | Route 53 public endpoint health checks (`mail.` HTTPS/TCP25, `ntfy.` HTTPS) + SNS alarms | §2.9 | ADR-0021 | CDK Jest test + Route 53 `Healthy` check |
+| `FR-OPS-002` | `VixygreyServerHealthStack` (`us-east-1`): Route 53 checks (`mail./healthz/live`, TCP `25`, `ntfy./v1/health`) + SNS | §2.2, §2.9 | ADR-0021 | CDK Jest test + Route 53 `Healthy` check |
 | `FR-THEME-001` | Dracula-Sakura theme from pinned `vixygrey-linux-setup` `palette.json` + host `yozakura` | §4.10 | ADR-0021 | Zero hard-coded hex audit + rendered surfaces check |
-| `NFR-SEC-001` | Zero secrets/metadata in Git; SSM `/vixygrey-server/*` -> tmpfs `/run/secrets` (`0400`) | §2.5, §3.3, §5.3 | ADR-0020, ADR-0021 | CI `gitleaks` + `check-privacy.sh` + `stat` |
-| `NFR-SEC-002` | Explicit S3 `Deny` + zero drive/archive access + dual SSM path ARN | §2.7 | ADR-0019, ADR-0020 | Version-delete denial + `get-parameters-by-path` |
+| `NFR-SEC-001` | Zero secrets/metadata in Git; SSM `/vixygrey-server/secrets/*` -> tmpfs `/run/secrets` (`0400`) | §2.5, §3.3, §5.3 | ADR-0020, ADR-0021 | CI `gitleaks` + `check-privacy.sh` + `stat` |
+| `NFR-SEC-002` | Explicit S3 `Deny` + zero drive/archive access + scoped `/secrets` & `/deploy/system-path` SSM grants | §2.7 | ADR-0019, ADR-0020 | Version-delete denial + `get-parameters-by-path` |
 | `NFR-SEC-003` | 100% native NixOS modules (zero OCI containers by default; loopback-only policy if ever added) | §4.1 | ADR-0017, ADR-0018, ADR-0020, ADR-0021 | `ss -tulnp` bind check |
 | `NFR-SEC-004` | Stalwart Auto-ban + public TCP `22` closed | §3.2, §4.6 | ADR-0021 | Stalwart config check + external `nmap` |
 | `NFR-SEC-005` | Supply-chain pinning via `flake.lock`, Nix hashes & signed binary cache | §3.1 | ADR-0018, ADR-0020 | `nix flake check` + unsigned path rejection |
@@ -586,3 +586,15 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 | `NFR-OPS-002` | `yozakura-*` CloudWatch & Route 53 health alarms, DLM snapshots, `OnFailure` ntfy alerts | §2.9, §5.2 | ADR-0018, ADR-0020, ADR-0021 | Alarm state + `OnFailure` trigger check |
 | `NFR-OPS-003` | Total cost, `UsageTypeGroup` egress, and Marketplace/AI Bedrock budgets | §2.10 | — | CDK budget assertion + AI budget verification |
 | `NFR-OPS-004` | Chrony (`services.chrony`) locked to Amazon Time Sync `169.254.169.123` | §3.1 | ADR-0020 | `chronyc tracking` verification |
+
+---
+
+## 5. Retired Requirement IDs
+
+Requirement IDs retired by later ADRs are preserved here so historical task references remain auditable and CI can validate that every cited `(N)FR-*` ID is defined:
+
+| Retired ID | Former Scope | Superseded / Removed By |
+|---|---|---|
+| `FR-INFRA-005` | Immutable S3 config-bundle asset & constant Ubuntu UserData bootstrap loader | `ADR-0020` (replaced by `FR-HOST-001`..`FR-HOST-003` NixOS flake + `Selfhost-Switch`) |
+| `FR-SVC-003` | SFTPGo cloud file server on `<bucket-prefix>-cloud-drive` (`files.<domain>`) | `ADR-0019` (replaced by `FR-STORAGE-004` + `FR-CLIENT-001` direct-to-S3 `rclone crypt`) |
+| `FR-SVC-007` | Syncthing 2.x peer-to-peer VPN sync daemon | `ADR-0019` (replaced by `FR-CLIENT-001` desktop `rclone bisync`) |
