@@ -1,0 +1,62 @@
+# rclone crypt client configuration template for vixygrey-server (ADR-0019, SDS §4.11)
+# Verified against rclone v1.76.1 (AWS SDK for Go v2).
+#
+# Install to: ~/.config/rclone/rclone.conf (mode 0600, NEVER commit real keys or bucket prefixes)
+#
+# Prerequisites:
+#   1. Configure two AWS IAM Identity Center profiles in ~/.aws/config:
+#      - [profile vixygrey-drive]   (Permission set: DriveSync)
+#      - [profile vixygrey-archive] (Permission set: ArchiveWrite; desktop only)
+#   2. Generate distinct high-entropy passphrases and salts for drive-crypt and archive-crypt
+#      (e.g. `openssl rand -base64 36`), store them in your Git-synced secret manager AND
+#      offline escrow (docs/runbooks/crypt-key-escrow.md), then obscure each value with:
+#      `rclone obscure "<plaintext>"`
+#   3. Replace <bucket-prefix> with your non-identifying bucketPrefix from cdk/config.json.
+#
+# Credential note:
+#   `env_auth = true` paired with `profile` natively reads IAM Identity Center SSO sessions
+#   from ~/.aws/config via AWS SDK for Go v2. Run `aws sso login --profile vixygrey-drive`
+#   (or `vixygrey-archive`) when sessions expire. If an older environment cannot load SSO
+#   profiles directly, wrap invocations with:
+#     eval "$(aws configure export-credentials --profile vixygrey-drive --format env)"
+
+[drive-s3]
+type = s3
+provider = AWS
+env_auth = true
+profile = vixygrey-drive
+region = us-west-2
+server_side_encryption = AES256
+# Prevent bucket creation/mutation attempts (explicitly denied by DriveSync IAM policy)
+no_check_bucket = true
+
+[drive-crypt]
+type = crypt
+remote = drive-s3:<bucket-prefix>-drive
+filename_encryption = standard
+directory_name_encryption = true
+# Generate with: rclone obscure "<drive-crypt-password>"
+password = REPLACE_WITH_RCLONE_OBSCURED_DRIVE_PASSWORD
+# Generate with: rclone obscure "<drive-crypt-salt>"
+password2 = REPLACE_WITH_RCLONE_OBSCURED_DRIVE_SALT
+
+[archive-s3]
+type = s3
+provider = AWS
+env_auth = true
+profile = vixygrey-archive
+region = us-west-2
+storage_class = DEEP_ARCHIVE
+server_side_encryption = AES256
+# Object Lock buckets reject PutObject calls lacking checksum headers; rclone >= v1.76 sends
+# S3 checksum headers by default. Verify both single-part and multipart uploads per archive-restore.md.
+no_check_bucket = true
+
+[archive-crypt]
+type = crypt
+remote = archive-s3:<bucket-prefix>-archive
+filename_encryption = standard
+directory_name_encryption = true
+# Independent keypair from drive-crypt so compromising one bucket cannot expose the other
+password = REPLACE_WITH_RCLONE_OBSCURED_ARCHIVE_PASSWORD
+password2 = REPLACE_WITH_RCLONE_OBSCURED_ARCHIVE_SALT
