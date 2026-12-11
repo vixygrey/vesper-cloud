@@ -1,9 +1,9 @@
 # ADR-0018: Prefer mature Rust components; adopt rustic and a Rust host agent; gate Ferron and youki
 
-- **Status:** Accepted
+- **Status:** Accepted *(amended by [ADR-0020](0020-nixos-host.md): C3 host agent bundle/template/tag delivery and `host/manifest/binaries.toml` superseded by NixOS flake + `Selfhost-Switch`; C4 `youki` narrowed to optional remaining OCI containers; C1 `rustic` and C2 Ferron gate retained via Nix)*
 - **Date:** 2026-12-11
 - **Decision ID:** -
-- **Related:** ADR-0017; `FR-HOST-001`, `FR-INFRA-005`, `FR-NET-004`, `NFR-SEC-003`, `NFR-SEC-005`, `NFR-BKP-001`; SDS §2.6-2.7, §3.1, §3.4-3.5, §4.1, §4.3, §5.1-5.2; OVERVIEW §6, §10, §11, §16
+- **Related:** ADR-0017, ADR-0020; `FR-HOST-001`, `FR-HOST-002`, `FR-NET-004`, `NFR-SEC-003`, `NFR-SEC-005`, `NFR-BKP-001`; SDS §2.6-2.7, §3.1, §3.4-3.5, §4.1, §4.3, §5.1-5.2; OVERVIEW §6, §10, §11, §16
 
 ## Context
 

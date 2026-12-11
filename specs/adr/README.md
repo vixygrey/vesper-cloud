@@ -21,10 +21,11 @@ Each record captures one decision: the context, what was chosen, what was reject
 | [0015](0015-git-synced-secret-manager.md) | A Git-synced secret manager replaces Vaultwarden | — | Accepted |
 | [0016](0016-split-horizon-dns-for-admin-access.md) | Split-horizon DNS gates admin access to the VPN | — | Accepted |
 | [0017](0017-pinned-image-digests-via-renovate.md) | Pin exact container versions and SHA256 digests updated via Renovate PRs | — | Accepted |
-| [0018](0018-rust-tooling.md) | Prefer mature Rust components; adopt rustic and a Rust host agent; gate Ferron and youki | — | Accepted |
+| [0018](0018-rust-tooling.md) | Prefer mature Rust components; adopt rustic and a Rust host agent; gate Ferron and youki | — | Accepted *(amended by ADR-0020)* |
 | [0019](0019-file-storage-rclone-s3.md) | Replace SFTPGo and Syncthing with client-side encrypted rclone direct to S3, and add an archive bucket | — | Accepted |
+| [0020](0020-nixos-host.md) | NixOS host configured by a flake; AWS CDK for AWS resources; pull-based deploys from a CI-built binary cache | — | Accepted |
 
-Decision IDs refer to [`OVERVIEW.md` §18](../../OVERVIEW.md#18-decisions). ADR-0015 through ADR-0019 record decisions made outside the D-list: the Vaultwarden replacement, split-horizon DNS, digest-pinned image updates via Renovate, the Rust tooling policy, and zero-knowledge file storage via `rclone crypt` direct to S3.
+Decision IDs refer to [`OVERVIEW.md` §18](../../OVERVIEW.md#18-decisions). ADR-0015 through ADR-0020 record decisions made outside the D-list: the Vaultwarden replacement, split-horizon DNS, digest-pinned image updates via Renovate, the Rust tooling policy, zero-knowledge file storage via `rclone crypt` direct to S3, and migrating the host OS to a flake-defined NixOS system.
 
 ## Template
 

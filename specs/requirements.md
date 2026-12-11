@@ -1,7 +1,7 @@
 # System Requirements Specification (SRS)
 
 - **Project:** `vixygrey-server`
-- **Status:** Baseline (Rev 3 + Design Review Remediation + ADR-0018 Rust Tooling + ADR-0019 File Storage via `rclone crypt`)
+- **Status:** Baseline (Rev 3 + Design Review Remediation + ADR-0018 Rust Tooling + ADR-0019 `rclone crypt` + ADR-0020 NixOS Host)
 - **Target Region:** `us-west-2` (primary), `us-east-2` (photo and drive replicas)
 - **Precedence:** Normative for acceptance criteria (see [`AGENTS.md`](../AGENTS.md) §5)
 - **References:** [`specs/design.md`](./design.md), [`specs/adr/README.md`](./adr/README.md), [`OVERVIEW.md`](../OVERVIEW.md)
@@ -12,7 +12,7 @@
 
 ### 1.1 System Purpose
 
-`vixygrey-server` replaces commercial cloud services (mail, calendar, contacts, cloud drive, photo backup, Git hosting, password/secret sync, push notifications, RSS, bookmarks, private DNS, and VPN egress) with modular, open-source services running on a single hardened AWS Graviton (`t4g.medium`) instance. Infrastructure is provisioned declaratively with AWS CDK (TypeScript), and services run exclusively as rootful Podman 4.9 systemd Quadlets on Ubuntu 24.04 LTS.
+`vixygrey-server` replaces commercial cloud services (mail, calendar, contacts, encrypted cloud drive and cold archives, photo backup, Git hosting, password/secret sync, push notifications, RSS, bookmarks, private DNS, and VPN egress) with modular, open-source services running on a single hardened AWS Graviton (`t4g.medium`) instance. AWS resources are provisioned declaratively with AWS CDK (TypeScript), and the host runs **NixOS** configured by a flake in this repository (`ADR-0020`), using native NixOS service modules wherever available and loopback-only OCI containers (Podman backend) for any remaining workloads.
 
 ### 1.2 Target Client Environment
 
@@ -71,52 +71,54 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - External `nmap -Pn -p- <EIP>` and UDP scan on `51820` show only those 8 ports open/reachable; all other ports are filtered.
   - Replacing the EC2 instance preserves the Elastic IP address.
 
-#### `FR-INFRA-004`: Graviton Compute Instance, IMDSv2 Hop Limit, and Deterministic `/srv` Volume
+#### `FR-INFRA-004`: Graviton Compute Instance, Custom NixOS AMI, IMDSv2 Hop Limit, and `/srv` Volume
 - **Priority:** Must
-- **References:** SDS §2.7, §3.1; ADR-0005, ADR-0008
-- **Description:** `ComputeConstruct` must launch a `t4g.medium` (2 vCPU, 4 GiB RAM, ARM64) instance running Canonical Ubuntu 24.04 LTS ARM64 resolved via SSM parameter `/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id`. The launch template must enforce:
+- **References:** SDS §2.7, §3.1; ADR-0005, ADR-0008, ADR-0020
+- **Description:** `ComputeConstruct` must launch a `t4g.medium` (2 vCPU, 4 GiB RAM, ARM64) instance using the private flake-built NixOS ARM64 AMI ID recorded in `cdk/config.json` (placeholder `ami-0123456789abcdef0` in examples; never relying on public NixOS AMIs that expire after 90 days). The launch template must enforce:
   - `requireImdsv2: true`
-  - `httpPutResponseHopLimit: 2` (so rootful Podman bridge containers can reach IMDSv2 for instance profile credentials)
+  - `httpPutResponseHopLimit: 2` (for any loopback-only OCI containers needing IMDSv2 credentials)
   - `creditSpecification: unlimited`
-  - Encrypted 20 GB `gp3` root volume (`/dev/sda1`)
-  - Separate standalone `ec2.Volume` (40 GB `gp3`, encrypted, `RemovalPolicy.RETAIN`, tagged `DlmSnapshot: daily`) attached to the instance and mounted at `/srv` using its deterministic Nitro volume ID device path (`/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol<id>`), formatted only when empty (`blkid` returns non-zero).
+  - Encrypted **30 GB** `gp3` root volume (`/dev/xvda` / `/dev/nvme0n1`) for `/nix` store and system generations
+  - Empty or constant UserData (never interpreted as Nix config; `virtualisation.amazon-init.enable = false` inside the AMI)
+  - Separate standalone `ec2.Volume` (40 GB `gp3`, encrypted, `RemovalPolicy.RETAIN`, tagged `DlmSnapshot: daily`) attached to the instance, formatted once with label `srv` by a guarded NixOS oneshot if empty, and mounted via `fileSystems."/srv" = { device = "/dev/disk/by-label/srv"; ... }`.
 - **Acceptance Criteria:**
   - Instance metadata queries without an IMDSv2 token fail (`HTTP 401`).
-  - A container attached to `selfhosted.network` obtains temporary AWS credentials from IMDSv2 (`hop limit = 2`).
-  - `/srv` is mounted by deterministic volume ID and persists across deliberate instance replacement.
+  - `virtualisation.amazon-init.enable` is `false`; changing UserData or host Nix modules never causes `amazon-init` evaluation.
+  - `/srv` mounts by filesystem label `srv` and persists across deliberate instance replacement with intact pinned UID/GID ownership.
 
-#### `FR-INFRA-005`: Constant UserData Loader, Rust Host Agent Delivery, and Non-Replacing Config Deploys
-- **Priority:** Must
-- **References:** SDS §2.6, §2.7, §3.1, §3.4; ADR-0018
-- **Description:** `ConfigBundleConstruct` must package the `host/` directory as a CDK S3 asset (`s3_assets.Asset`) and publish both its S3 URI (`s3://<bucket>/<key>`) to `/vixygrey-server/bundle/s3-uri` and its SHA-256 checksum to `/vixygrey-server/bundle/sha256` (non-secret SSM `String` parameters). `ComputeConstruct` must enable EC2 instance metadata tags (`instanceMetadataTags: 'enabled'`) on the LaunchTemplate and attach instance tags `VixygreyAgentUrl` and `VixygreyAgentSha256` pointing to the pinned `aarch64-unknown-linux-musl` GitHub release of `vixygrey-agent`. EC2 UserData must remain constant across `host/` edits and agent version bumps (so config-only `cdk deploy` never replaces the instance), stay under 2 KB, install **no AWS CLI**, read `VixygreyAgentUrl` and `VixygreyAgentSha256` via IMDSv2, download and verify the `vixygrey-agent` SHA-256 checksum (failing closed on mismatch), run `vixygrey-agent bundle fetch` to download/verify/extract the bundle to `/opt/vixygrey-server/host`, and invoke `bootstrap.sh`. Subsequent config deploys must invoke `vixygrey-agent bundle fetch` and `bootstrap.sh` via SSM Run Command without replacing the instance.
-- **Acceptance Criteria:**
-  - Modifying files under `host/` or updating `VixygreyAgentUrl`/`VixygreyAgentSha256` tags and running `cdk diff` shows zero replacement of `AWS::EC2::Instance`.
-  - A fresh instance boots to a working Phase 1 stack with **no AWS CLI installed** (`! command -v aws`).
-  - UserData fails closed if the downloaded `vixygrey-agent` binary checksum does not match `VixygreyAgentSha256`.
-  - Re-running `/opt/vixygrey-server/host/bootstrap.sh` converges host configs and Quadlets idempotently without dropping active WireGuard sessions.
-#### `FR-INFRA-006`: Pre-Production Staging Support and IAM Identity Center Bedrock Governance
+#### `FR-INFRA-006`: Pre-Production Staging Support and IAM Identity Center Governance
 - **Priority:** Should
-- **References:** SDS §2.1, §5.4; ADR-0004
-- **Description:** The CDK app must accept an alternate config file (`cdk/config.staging.json`, gitignored) so infrastructure and bootstrap changes can be tested in a throwaway staging account or subdomain before production rollout. Desktop Bedrock access (`BedrockInvoke` permission set) must be defined as IaC (an optional `sso.CfnPermissionSet` construct when deployed in the Identity Center management/delegated account) or as an exact auditable policy document in the client setup docs.
+- **References:** SDS §2.1, §2.11, §5.4; ADR-0004, ADR-0019
+- **Description:** The CDK app must accept an alternate config file (`cdk/config.staging.json`, gitignored) so infrastructure changes can be tested in a throwaway staging account or subdomain before production rollout. Desktop and mobile AWS access (`BedrockInvoke`, `DriveSync`, and `ArchiveWrite` permission sets) must be defined as IaC (`sso.CfnPermissionSet` when `ssoInstanceArn` is set) and mirrored as exact auditable policy documents under `clients/desktop/`.
 - **Acceptance Criteria:**
   - `npx cdk synth -c configFile=config.example.json` synthesizes cleanly with placeholder inputs.
-  - The `BedrockInvoke` policy grants only `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`, `bedrock:Converse`, and `bedrock:ConverseStream` on target inference-profile and foundation-model ARNs.
+  - The `BedrockInvoke`, `DriveSync`, and `ArchiveWrite` policies enforce least-privilege allowlists and explicit deny guards.
 
-#### `FR-HOST-001`: Rust Host Agent (`vixygrey-agent`) Replacing Host AWS CLI and `envsubst`
+#### `FR-HOST-001`: Flake-Defined NixOS Host, Custom AMI Build, and Pinned Service UIDs/GIDs
 - **Priority:** Must
-- **References:** SDS §3.1, §3.4, §5.1, §5.2; ADR-0018
-- **Description:** A single static Rust binary (`agent/`, compiled for `aarch64-unknown-linux-musl` with `rustls` only and zero OpenSSL dependency, using the AWS SDK for Rust) must execute all host-side AWS API calls, strict template rendering, host fact resolution, metric publishing, and alert notifications:
-  - `bundle fetch`: reads `/vixygrey-server/bundle/s3-uri` and `/vixygrey-server/bundle/sha256` from SSM, downloads the bundle from S3, verifies its SHA-256 checksum (failing closed on mismatch), and extracts atomically into `/opt/vixygrey-server/host`.
-  - `secrets render`: executes paginated recursive decrypted `GetParametersByPath /vixygrey-server`, renders templates through a **strict** template engine where every template declares an explicit variable allowlist and any undefined or non-allowlisted variable is a hard error, writes outputs atomically with explicit file mode/owner (`0600 root:root` for secrets), and writes `/etc/vixygrey-server/host.env`.
-  - `host facts`: resolves `PRIVATE_IP` (IMDSv2), `UPLINK_IFACE` (default IPv4 route), deterministic `/srv` EBS device path (`/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_...`), and `HOSTED_ZONE_ID`.
-  - `metric put`: publishes custom metrics to CloudWatch namespace `VixygreyServer` (backup heartbeat, disk usage).
-  - `notify`: posts structured alerts to ntfy loopback `http://127.0.0.1:2586/alerts` using the bearer token from rendered secrets.
-  All secret-bearing types in `agent/` must implement redacting `Debug` so secret values are never logged. CI must enforce `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo deny check`, `cargo audit`, and reproducible tagged `aarch64-unknown-linux-musl` releases.
+- **References:** SDS §3.1; ADR-0020
+- **Description:** The entire host OS and service stack must be defined declaratively by `flake.nix` and `flake.lock` pinned to the current stable NixOS branch (`nixos-26.11`), with single-package version bumps handled strictly via documented overlays in `nix/pkgs/`. All service users must declare pinned static UIDs and GIDs in `nix/hosts/server/users.nix` so `/srv/<service>` ownership survives fresh instance rebuilds. A manual-dispatch CI workflow must build the ARM64 EC2 AMI directly from the flake (`amazon-image` module / `nixos-generators`), upload it via VM Import, and register the private AMI. Every PR touching Nix files must pass `nix fmt -- --check`, `statix check`, `deadnix`, and `nix flake check`.
 - **Acceptance Criteria:**
-  - Unit tests confirm a template referencing an undefined or non-allowlisted variable fails `secrets render` with a clear error and writes zero output files.
-  - Secret types format as `[REDACTED]` in `Debug` output and never appear in logs or error strings.
-  - `vixygrey-agent bundle fetch`, `secrets render`, `host facts`, `metric put`, and `notify` succeed on the ARM64 host without AWS CLI or `envsubst` installed.
+  - `nix flake check`, `nix fmt -- --check`, `statix check`, and `deadnix` pass in CI with zero errors.
+  - Every stateful service under `/srv/<service>` maps to an explicit static UID/GID in `nix/hosts/server/users.nix`.
+  - A custom AMI built from the flake boots cleanly on `t4g.medium` with SSM Session Manager online and `virtualisation.amazon-init.enable = false`.
 
+#### `FR-HOST-002`: CI-Built Signed S3 Binary Cache and Pull-Based `Selfhost-Switch` Deploys
+- **Priority:** Must
+- **References:** SDS §2.12, §3.1; ADR-0020
+- **Description:** The 4 GiB EC2 host must **never** evaluate or build its own NixOS configuration. On merge to `main`, an ARM64 GitHub Actions runner must build `.#nixosConfigurations.server.config.system.build.toplevel`, sign the store paths using a binary-cache signing key (private key in GitHub Actions secret; public key in `nix.settings.trusted-public-keys`), copy the closure to `s3://${bucketPrefix}-nix-cache?region=us-west-2`, assume a CDK-provisioned GitHub OIDC role restricted strictly to `repo:vixygrey/vixygrey-server-setup:ref:refs/heads/main`, write the built store path to SSM `/vixygrey-server/deploy/system-path`, and trigger SSM Run Command document `Selfhost-Switch` on instances tagged `selfhost=server`. `Selfhost-Switch` must realize the signed closure from S3 via the instance profile, update `/nix/var/nix/profiles/system`, execute `<path>/bin/switch-to-configuration switch`, and report success or failure to ntfy `/alerts`.
+- **Acceptance Criteria:**
+  - Merging a Nix module change to `main` converges the running EC2 instance without modifying CloudFormation or replacing the EC2 instance.
+  - Unsigned or tampered store paths in S3 are rejected by Nix signature verification (`trusted-public-keys`).
+  - `Selfhost-Switch` posts a confirmation or failure alert to ntfy `/alerts`.
+
+#### `FR-HOST-003`: Profile Generation Rollback and Scheduled Kernel-Diff Reboot
+- **Priority:** Must
+- **References:** SDS §3.1, §5.3; ADR-0020
+- **Description:** The host must retain the last 10 bootable NixOS generations (`boot.loader.*.configurationLimit = 10`), keep `system.autoUpgrade` disabled (all updates flow through reviewed `flake.lock` PRs), and support deterministic rollback to the previous generation via a documented SSM Run Command. When a deployed generation updates the Linux kernel (`/run/booted-system/kernel` differs from `/run/current-system/kernel`), a scheduled reboot must occur only in the post-backup maintenance window (`05:30 UTC`) and respect backup inhibitor locks.
+- **Acceptance Criteria:**
+  - Executing the documented SSM rollback command switches the host back to generation `N-1` cleanly without rebuilding.
+  - A non-kernel switch does not schedule a reboot; a kernel-updating switch schedules reboot for `05:30 UTC` outside the `03:15 UTC` backup and `04:00 UTC` DLM windows.
 ---
 
 ### 2.2 Object Storage and Replication (`FR-STORAGE`)
@@ -181,20 +183,19 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - Full-tunnel peer internet traffic masquerades out through the uplink ENI with AWS source/destination check remaining enabled.
   - VPN traffic destined to local containers (`10.8.0.1:443`) is **not** masqueraded, preserving the peer's `10.8.0.x` source IP for Caddy.
 
-#### `FR-NET-002`: Host Firewall (`nftables`), Netavark Coexistence, and Bind Address Isolation
+#### `FR-NET-002`: Declarative NixOS `nftables` Firewall and Bind Address Isolation
 - **Priority:** Must
-- **References:** SDS §3.2; ADR-0007, ADR-0016
-- **Description:** The host must load an isolated `table inet vixygrey_server` nftables ruleset without executing a global `flush ruleset` (so `systemctl reload nftables` never deletes Podman/netavark tables). Policies must enforce default `drop` on `input` and `forward`:
-  - `input`: accept `established,related`, `iif lo`, `iif wg0 ip saddr 10.8.0.0/24`, container DNS-only requests (`iifname "podman*" ip daddr 10.89.0.1 { udp, tcp } dport 53`), host-served public UDP `51820` (WireGuard), and rate-limited essential ICMP. Containers must **not** have blanket access to host `sshd` or `10.8.0.1` admin listeners.
-  - `forward`: accept `established,related`, DNAT'd public container flows (`ct status dnat ct original proto-dst { 25, 80, 443, 465, 587, 993 }` and rate-limited `ct status dnat ct original proto-dst 22 ct state new`), `iif wg0`, and `iif podman*`.
-  - `postrouting`: masquerade `ip saddr 10.8.0.0/24` strictly on the uplink interface (`oifname "${UPLINK_IFACE}"`), never on `wg0` or `podman*`.
-  - Host `sshd` (with Ubuntu 24.04 `ssh.socket` disabled) must bind strictly to `ListenAddress 10.8.0.1` (port 22). Forgejo rootless container SSH must bind strictly to `<private-eni-ip>:22` (forwarding to container port `2222`). Blocky (`:53`) must bind strictly to `10.8.0.1`.
+- **References:** SDS §3.2; ADR-0007, ADR-0016, ADR-0020
+- **Description:** NixOS `networking.nftables` must declaratively own the entire host ruleset with default `drop` on `input` and `forward` (no Podman/netavark `flush ruleset` conflicts and no public container DNAT, because any remaining OCI containers bind strictly to `127.0.0.1` behind the native reverse proxy):
+  - `input`: accept `established,related`, `iif lo`, `iif wg0 ip saddr 10.8.0.0/24` (host `sshd`, Blocky DNS, reverse proxy VPN listener), public TCP `22` (Git SSH, rate-limited `15/minute` burst `30`), `25`, `80`, `443`, `465`, `587`, `993`, public UDP `51820` (WireGuard), and rate-limited essential ICMP. Everything else dropped.
+  - `forward`: accept `established,related` and VPN egress (`iif wg0 oif "${uplinkInterface}"`) only.
+  - `postrouting`: masquerade `ip saddr 10.8.0.0/24` strictly on the uplink interface (`oifname "${uplinkInterface}"`), never on `wg0` or loopback.
+  - Host `sshd` (`services.openssh`) must bind strictly to `10.8.0.1:22` ordered after `wg0`. The Git service SSH server must bind the instance's private IP on port `22` (or integrate via `AuthorizedKeysCommand` on a single `sshd` if unable to bind a specific address). Blocky (`:53`) must bind strictly to `10.8.0.1`.
 - **Acceptance Criteria:**
-  - External internet connections to Caddy (`80/443`), Forgejo (`22`), and Stalwart (`25/465/587/993`) succeed through the `forward` chain DNAT allowlist.
-  - Running `systemctl reload nftables` preserves all published Podman container ports.
-  - Connecting to `<EIP>:22` reaches Forgejo's SSH server; connecting to `10.8.0.1:22` over WireGuard reaches host `sshd`.
-  - A container on `selfhosted.network` cannot establish a TCP connection to `10.8.0.1:22`.
-  - `ss -tulnp` confirms `sshd` and Blocky bind exclusively to `10.8.0.1`.
+  - External connections to `22`, `25`, `80`, `443`, `465`, `587`, `993`, and UDP `51820` succeed; all other ports are dropped.
+  - Connecting to `<EIP>:22` reaches the Git SSH server; connecting to `10.8.0.1:22` over WireGuard reaches host `sshd`.
+  - VPN traffic hitting `10.8.0.1:443` arrives at the reverse proxy with its `10.8.0.x` source address intact.
+  - `ss -tulnp` confirms `sshd` and Blocky bind exclusively to `10.8.0.1` and any OCI containers bind exclusively to `127.0.0.1`.
 
 #### `FR-NET-003`: Split-Horizon DNS and Ad/Tracker Filtering via Blocky
 - **Priority:** Must
@@ -320,48 +321,46 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **Priority:** Must
 - **References:** SDS §2.7
 - **Description:** `EC2-VixygreyServer-Role` must:
-  1. Include an explicit `Deny` policy statement for `s3:DeleteObjectVersion`, `s3:PutBucketVersioning`, `s3:PutLifecycleConfiguration`, `s3:PutBucketPolicy`, and `s3:DeleteBucket` across all three server-accessed primary buckets (`ente-photos`, `mail-blobs`, `ec2-backups`), and hold **zero** access to `${bucketPrefix}-drive`, `${bucketPrefix}-drive-replica`, `${bucketPrefix}-archive`, or `${bucketPrefix}-ente-photos-replica`.
+  1. Include an explicit `Deny` policy statement for `s3:DeleteObjectVersion`, `s3:PutBucketVersioning`, `s3:PutLifecycleConfiguration`, `s3:PutBucketPolicy`, and `s3:DeleteBucket` across all three server-accessed primary buckets (`ente-photos`, `mail-blobs`, `ec2-backups`), hold read-only access to `${bucketPrefix}-nix-cache`, and hold **zero** access to `${bucketPrefix}-drive`, `${bucketPrefix}-drive-replica`, `${bucketPrefix}-archive`, or `${bucketPrefix}-ente-photos-replica`.
   2. Grant `ssm:GetParametersByPath` / `ssm:GetParameter(s)` on **both** `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server` and `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/*` (required by AWS IAM for `--path /vixygrey-server`).
 - **Acceptance Criteria:**
   - Attempting `aws s3api delete-object --bucket ${bucketPrefix}-ec2-backups --key <k> --version-id <v>` from the EC2 instance fails with an explicit deny error.
   - `aws ssm get-parameters-by-path --path /vixygrey-server --recursive --with-decryption` succeeds from the EC2 instance.
 
-#### `NFR-SEC-003`: Declarative Hardened Rootful Podman Quadlets, Digest Pinning, and OCI Runtime Policy
+#### `NFR-SEC-003`: Native NixOS Service Preference and Loopback-Only OCI Container Policy
 - **Priority:** Must
-- **References:** SDS §4.1; ADR-0017, ADR-0018
-- **Description:** Every container service must be defined as a rootful Podman 4.9 systemd Quadlet (`.container` / `.network` units only; never Docker) using fully-qualified, exact-version + `@sha256:<digest>` pinned image references updated solely via Renovate PRs (`AutoUpdate=registry` omitted; `podman-auto-update.timer` disabled). Each `.container` unit must set:
-  - `NoNewPrivileges=true`
-  - `DropCapability=ALL` (adding back only minimal required capabilities; zero for rootless images such as Forgejo rootless)
-  - `ReadOnly=true` where supported by the container image
-  - `PodmanArgs=--memory=<budget>`
-  - Volume mounts without SELinux `:Z` relabel flags (Ubuntu 24.04 uses AppArmor)
-  - Evaluate and enable `UserNS=auto` where compatible with host volume UID mapping.
-  - **OCI Runtime (`ADR-0018` C4):** `crun` remains the Podman default runtime until `youki` (installed from `host/manifest/binaries.toml`) passes the Phase 5 7-day staging soak (`T5.7`) verifying systemd cgroup v2 support, security/memory enforcement, Renovate/Quadlet upgrade + rollback, and overhead parity. Once promoted via `/etc/containers/containers.conf` (`[engine] runtime = "youki"`), any service that misbehaves under `youki` receives a documented per-container `PodmanArgs=--runtime=crun` override.
+- **References:** SDS §4.1; ADR-0017, ADR-0018, ADR-0020
+- **Description:** Services must run as native NixOS modules (`nixos-26.11`, with documented overlays in `nix/pkgs/` where upstream versions lag) wherever `nixpkgs` provides them. Any service that cannot run natively must run via `virtualisation.oci-containers` (Podman backend, never Docker) with:
+  - Fully-qualified exact-version + `@sha256:<digest>` pinned image references updated via Renovate PRs (`ADR-0017`)
+  - Ports published **exclusively on `127.0.0.1`** (or Unix socket) behind the native reverse proxy, avoiding netavark public DNAT
+  - `--memory=<budget>`, `--security-opt=no-new-privileges`, and `--cap-drop=ALL`
+  - Optional later evaluation of `youki` (`ADR-0018` C4) narrowed strictly to any remaining OCI containers.
 - **Acceptance Criteria:**
-  - `/usr/libexec/podman/quadlet -dryrun` passes in CI for all rendered Quadlets.
-  - `podman inspect` on each running container confirms exact digest match, memory limits, `NoNewPrivileges`, dropped capabilities, and active OCI runtime.
+  - `ss -tulnp` confirms zero OCI containers bind `0.0.0.0` or public interfaces.
+  - `podman inspect` (if any OCI containers are active) confirms exact `@sha256:` digest pins, memory limits, `NoNewPrivileges`, and dropped capabilities.
+
 #### `NFR-SEC-004`: Authentication Abuse and Rate-Limiting Controls
 - **Priority:** Must
 - **References:** SDS §3.2, §4.6
 - **Description:** Public-facing authentication endpoints must enforce automated abuse throttling:
   - Stalwart's built-in Auto-ban must be enabled to block source IPs after repeated failed IMAP/SMTP/JMAP/WebUI sign-in attempts (with Caddy forwarding client IPs via trusted proxy headers).
-  - Host `nftables` must enforce a new-connection rate limit (`15/minute`, burst `30`) on public TCP port `22` (Forgejo Git SSH).
+  - Host `nftables` must enforce a new-connection rate limit (`15/minute`, burst `30`) on public TCP port `22` (Git SSH).
 - **Acceptance Criteria:**
-  - Stalwart Auto-ban configuration is active in the applied declarative plan.
+  - Stalwart Auto-ban configuration is active on the host.
   - Bursting new TCP connections to `<EIP>:22` beyond the limit triggers `nftables` rate limiting.
 
-#### `NFR-SEC-005`: Supply-Chain Verification for Non-Apt Host Binaries
+#### `NFR-SEC-005`: Cryptographic Supply-Chain Pinning (`flake.lock` and Nix Hashes)
 - **Priority:** Must
-- **References:** SDS §3.5; ADR-0018
-- **Description:** Every non-apt executable installed on the host (`rustic`, `youki`, `vixygrey-agent`, and any future standalone binary) must be pinned to an exact release version, target triple (`aarch64-unknown-linux-musl` or `aarch64-unknown-linux-gnu`), download URL, and SHA-256 digest in a single tracked manifest (`host/manifest/binaries.toml`). Host installation scripts must verify the SHA-256 digest before placing or executing any binary and must fail closed on any checksum mismatch or missing entry. Renovate (or an equivalent automated PR workflow) must track version bumps and update both version and SHA-256 via Pull Requests.
+- **References:** SDS §3.1, §3.5; ADR-0018, ADR-0020
+- **Description:** All host executables, packages, and overlays (`rustic`, `restic`, Stalwart, reverse proxy, and any custom packages in `nix/pkgs/`) must be pinned deterministically via `flake.lock` and Nix fixed-output SHA-256/SRI hashes (superseding `host/manifest/binaries.toml` per `ADR-0020`), built in CI, and signed before upload to `${bucketPrefix}-nix-cache`. Zero unverified `curl | sh` downloads may exist on the host.
 - **Acceptance Criteria:**
-  - Zero unverified `curl | sh` or unpinned release downloads exist in UserData, `bootstrap.sh`, or `scripts/`.
-  - Corrupting a binary checksum in a test causes the installer to abort with non-zero exit code without writing to `/usr/local/bin/`.
+  - `nix flake check` evaluates cleanly with pure flake evaluation (`--pure-eval`).
+  - Nix refuses to realize any store path whose signature does not match `nix.settings.trusted-public-keys`.
 
 #### `NFR-SEC-006`: Device S3 Identity Least Privilege and `rclone crypt` Key Custody
 - **Priority:** Must
 - **References:** SDS §2.11, §4.9; ADR-0004, ADR-0013, ADR-0019
-- **Description:** Client devices must access S3 buckets with narrow, revocable credentials and strict offline key custody (numbered `NFR-SEC-006` following `NFR-SEC-005` binary supply-chain verification):
+- **Description:** Client devices must access S3 buckets with narrow, revocable credentials and strict offline key custody:
   1. **Desktop IAM Identity Center:** Provision two permission sets alongside `BedrockInvoke`: `DriveSync` (`s3:ListBucket`, `GetObject`, `PutObject`, `DeleteObject`, `AbortMultipartUpload`, `ListBucketMultipartUploads` on `${bucketPrefix}-drive` only; explicit `Deny` on `s3:DeleteObjectVersion`, `PutBucket*`, `PutLifecycleConfiguration`, `PutBucketVersioning`) and `ArchiveWrite` (`s3:ListBucket`, `PutObject`, `GetObject`, `RestoreObject`, `AbortMultipartUpload` on `${bucketPrefix}-archive` only; explicit `Deny` on `s3:DeleteObject*`, `PutObjectRetention`, `BypassGovernanceRetention`, `PutBucket*`). `rclone` uses `env_auth = true` with the AWS SSO profile (verified on AWS SDK for Go v2; `aws configure export-credentials` documented as fallback).
   2. **Phone (Termux):** Prefer IAM Identity Center device-code login (`DriveSync` only). If interactive re-login proves unworkable on mobile, a dedicated IAM user `vixygrey-server-phone-drive` scoped solely to the `DriveSync` policy (zero archive or replica access) is permitted as a documented exception, with its key stored only in the phone's secret manager entry, rotated every 90 days, and revoked via the lost-device runbook.
   3. **Crypt Key Custody:** Separate passwords and salts for `drive-crypt` and `archive-crypt` must be stored in the Git-synced secret manager AND backed up in offline physical/hardware escrow alongside the `rustic`/`restic` repository password. Neither key pair may ever be written to AWS SSM Parameter Store or the EC2 host.
@@ -369,7 +368,20 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - CDK / IAM policy assertions confirm `DriveSync` denies version deletion and bucket policy/lifecycle changes, `ArchiveWrite` denies all deletes and Object Lock bypasses, and neither grants access to replica buckets.
   - `docs/runbooks/crypt-key-escrow.md` and `docs/runbooks/lost-device.md` document key escrow, recovery, SSO session revocation, and `phone-drive` key revocation.
 
----
+#### `NFR-SEC-007`: Native NixOS Systemd Sandboxing Exposure Threshold
+- **Priority:** Must
+- **References:** SDS §4.1; ADR-0020
+- **Description:** Every native NixOS service module must enforce systemd hardening directives (`ProtectSystem=strict`, `PrivateTmp=true`, `NoNewPrivileges=true`, minimal `CapabilityBoundingSet`, `ReadWritePaths` scoped to `/srv/<service>`, and `DynamicUser` where persistent state allows). Each service unit must achieve a `systemd-analyze security <unit>` exposure score of `<= 4.0` (with any higher score explicitly documented and justified in its `nix/hosts/server/services/<service>.nix` file).
+- **Acceptance Criteria:**
+  - `systemd-analyze security` reports `<= 4.0` for every deployed service unit except explicitly documented exceptions.
+
+#### `NFR-SEC-008`: Zero Secrets in `/nix/store` and Tmpfs Runtime Secret Delivery
+- **Priority:** Must
+- **References:** SDS §3.3; ADR-0020
+- **Description:** Because `/nix/store` is world-readable, **no secret value may ever enter the Nix store, flake evaluation, or this public repository** (no `sops-nix` or `agenix` encrypted blobs in Git). `selfhost-secrets.service` (oneshot ordered before every secret-consuming unit) must fetch `/vixygrey-server/*` recursively from AWS SSM Parameter Store and write each secret to `/run/secrets/<name>` on **tmpfs** with mode `0400`, owned by the consuming service's pinned user. Services must reference secrets exclusively via `*File` options (`passwordFile`, etc.), systemd `LoadCredential=`, or `EnvironmentFile=` pointing into `/run/secrets`.
+- **Acceptance Criteria:**
+  - `mount` confirms `/run/secrets` resides on `tmpfs`; `stat` confirms every file under `/run/secrets` has mode `0400` and matches its consuming service user.
+  - Searching `/nix/store` derivations for SSM secret values returns zero matches.
 ### 3.2 Privacy and Log Hygiene (`NFR-PRIV`)
 
 #### `NFR-PRIV-001`: Log Minimization and Bounded Retention
@@ -386,51 +398,54 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 
 ### 3.3 Resource Budget and Capacity (`NFR-RES`)
 
-#### `NFR-RES-001`: 4 GiB Memory Footprint and Swap Safety Net
+#### `NFR-RES-001`: 4 GiB Memory Footprint, 30 GB Root GC, and Swap Safety Net
 - **Priority:** Must
-- **References:** SDS §3.1, §4.1; OVERVIEW §15.1; ADR-0018, ADR-0019
-- **Description:** Container memory caps must sum to approximately 2.0-2.1 GiB across 10 containers (`caddy` 64M, `stalwart` 384M, `forgejo` 384M, `ente-museum` 192M, `ente-web` 96M, `postgres` 256M, `ntfy` 48M, `freshrss` 128M, `linkding` 192M, `blocky` 160M-256M measured in Phase 1; removing SFTPGo and Syncthing per `ADR-0019` frees ~320 MB), leaving > 1.5 GiB for page cache and burst alongside ~350 MB for the OS. `bootstrap.sh` must configure a 2 GiB swapfile (`/swapfile`, `vm.swappiness=10`) and a weekly `podman image prune` timer to keep the 20 GB root volume clean.
+- **References:** SDS §3.1, §4.1; OVERVIEW §15.1; ADR-0018, ADR-0019, ADR-0020
+- **Description:** Running native NixOS services (rather than 10 container runtimes) reduces steady-state memory overhead further beneath the ~2.0 GiB ceiling (`MemoryMax=` systemd limits applied per service unit), leaving > 1.6 GiB for OS, page cache, and burst on the 4 GiB `t4g.medium`. NixOS must configure a 2 GiB swapfile (`/swapfile`, `vm.swappiness=10`), a 30 GB root EBS volume, automatic weekly `nix.gc` (`--delete-older-than 30d`), and `nix.settings.auto-optimise-store = true`.
 - **Acceptance Criteria:**
-  - `free -m` on the running host shows 2 GiB of active swap and at least 1,000 MB of available memory under steady-state load with all 10 containers running.
+  - `free -m` on the running host shows 2 GiB of active swap and at least 1,000 MB of available memory under steady-state load.
+  - `nix.gc` timer is enabled and root volume usage remains below `75%`.
 ---
 
 ### 3.4 Backup and Disaster Recovery (`NFR-BKP`)
 
 #### `NFR-BKP-001`: Nightly Application-Consistent `rustic` Backup to S3 with Independent `restic` Verification
 - **Priority:** Must
-- **References:** SDS §5.1; ADR-0018, ADR-0019
-- **Description:** Tool-neutral `backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`) and `backup.service` must run `/usr/local/sbin/backup-to-s3.sh` with `set -Eeuo pipefail`, a `systemd-inhibit --what=shutdown` lock preventing unattended-upgrades reboots from interrupting pruning, and an `EXIT` trap guaranteeing safe cleanup (and restarting any stopped unit if applicable). The backup job must:
+- **References:** SDS §5.1; ADR-0018, ADR-0019, ADR-0020
+- **Description:** Defined declaratively in `nix/hosts/server/backup.nix`, tool-neutral `backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`) and `backup.service` must execute with `set -Eeuo pipefail`, a `systemd-inhibit --what=shutdown` lock preventing kernel-update reboots from interrupting pruning, and an `EXIT` trap guaranteeing safe cleanup. The backup job must:
   1. Never auto-run repository `init` (repository initialization is an explicit one-time deploy step).
-  2. Create application-consistent dumps in `/srv/_dumps` (`sqlite3 .backup` for Forgejo, ntfy, FreshRSS, and Linkding; `podman exec postgres pg_dumpall | zstd`; Stalwart 1.x built-in online RocksDB checkpoint backup to `/srv/_dumps/stalwart` with zero mail downtime) and `fsync`.
-  3. Run pinned `rustic` (installed via `host/manifest/binaries.toml`) with TOML profile `/etc/rustic/vixygrey-server.toml` (referencing `/etc/vixygrey-server/secrets/restic.password`, `0600 root:root`, sourced from SSM `/vixygrey-server/restic/password`) to back up `/srv`, `/etc/wireguard`, `/etc/containers/systemd`, and `/etc/vixygrey-server` (excluding live SQLite/RocksDB/Postgres files and `/etc/vixygrey-server/secrets/*`) to `${bucketPrefix}-ec2-backups` using IMDSv2 instance-profile credentials (zero static S3 keys).
+  2. Create application-consistent dumps in `/srv/_dumps` (`sqlite3 .backup` for SQLite-backed services; `pg_dumpall | zstd` for PostgreSQL; Stalwart 1.x online RocksDB checkpoint backup to `/srv/_dumps/stalwart` with zero mail downtime) and `fsync`.
+  3. Run Nix-packaged `rustic` with `/etc/rustic/vixygrey-server.toml` (referencing `/run/secrets/restic-password` on tmpfs, `0400`) to back up `/srv` (excluding live DB files) to `${bucketPrefix}-ec2-backups` using IMDSv2 instance-profile credentials (zero static S3 keys). Host OS and service configs are reproducible from the Git flake and excluded from backup.
   4. Enforce retention via `rustic forget --prune` (`keep-daily = 7`, `keep-weekly = 4`, `keep-monthly = 6`).
-  5. Keep `restic` installed from Ubuntu apt as an independent second implementation and execute `restic check --read-data-subset=5%` weekly against the repository written by `rustic`. A failure in either tool raises a high-priority alert.
-  6. Publish CloudWatch custom metric `VixygreyServer/BackupSuccess = 1` via `vixygrey-agent metric put` and send a low-priority ntfy notification via `vixygrey-agent notify` (loopback `http://127.0.0.1:2586/alerts`) on success, or a high-priority notification on failure.
+  5. Keep Nix-packaged `restic` as an independent second implementation and execute `restic check --read-data-subset=5%` weekly against the repository written by `rustic`. A failure in either tool raises a high-priority alert.
+  6. Publish CloudWatch custom metric `VixygreyServer/BackupSuccess = 1` and deliver low-priority success / high-priority failure alerts to ntfy loopback (`http://127.0.0.1:2586/alerts`).
 - **Acceptance Criteria:**
   - A snapshot written by `rustic` is listed by `restic snapshots` and passes `restic check --read-data-subset=5%`.
-  - Manual invocation of `/usr/local/sbin/backup-to-s3.sh` completes with exit code `0`, publishes `VixygreyServer/BackupSuccess`, and delivers the ntfy alert without AWS CLI installed.
+  - Manual invocation of `backup.service` completes with exit code `0`, publishes `VixygreyServer/BackupSuccess`, and delivers the ntfy alert.
   - Simulating a mid-script failure leaves Stalwart running and delivers a high-priority failure alert to ntfy.
   - `EC2-VixygreyServer-Role` remains denied object-version purge (`NFR-SEC-002`).
 
 #### `NFR-BKP-002`: RPO / RTO Targets and Mandatory Go-Live Bare-Metal Restore Drill
 - **Priority:** Must
-- **References:** SDS §5.1; OVERVIEW §10.1, §10.4; ADR-0018
-- **Description:** The system must achieve an RPO of <= 24 hours for EBS-resident data, an RPO of ~0 (with 30-day version rollback) for S3-resident data, and an RTO of <= 2 hours for a full bare-metal restore onto a fresh EC2 instance. Because WireGuard keys and the Elastic IP are preserved in SSM and CDK respectively, restoring onto a replacement instance must require zero configuration changes on desktop or mobile clients. `docs/runbooks/restore.md` must document restoration with both `rustic` and `restic`. A full restore drill onto a fresh instance is a mandatory Phase 5 go-live gate (`T5.6`), and quarterly drills thereafter alternate between `rustic` and `restic`.
+- **References:** SDS §5.1; OVERVIEW §10.1, §10.4; ADR-0018, ADR-0020
+- **Description:** The system must achieve an RPO of <= 24 hours for EBS-resident data, an RPO of ~0 (with 30-day version rollback) for S3-resident data, and an RTO of <= 2 hours for a full bare-metal restore onto a fresh EC2 instance. Because the custom NixOS AMI contains the full system config, WireGuard keys persist in SSM, `/srv` UIDs/GIDs are pinned in `users.nix`, and the Elastic IP is retained by CDK, restoring onto a replacement instance requires zero client-side edits. `docs/runbooks/restore.md` must document restoration with both `rustic` and `restic`. A full restore drill onto a fresh instance is a mandatory Phase 5 go-live gate (`T5.6`), and quarterly drills thereafter alternate between `rustic` and `restic`.
 - **Acceptance Criteria:**
   - Full restore drills using `rustic` and using `restic` both complete within 2 hours, and existing WireGuard peers, Git remotes, mail clients, and Ente apps reconnect without client-side edits.
 ---
 
 ### 3.5 Patching, Time Sync, Monitoring, and Cost Control (`NFR-OPS`)
 
-#### `NFR-OPS-001`: Controlled Host OS and Container Patching
+#### `NFR-OPS-001`: Controlled Flake Updates and Kernel-Diff Reboots
 - **Priority:** Must
-- **References:** SDS §3.1, §4.1; ADR-0017
+- **References:** SDS §3.1, §4.1; ADR-0017, ADR-0020
 - **Description:**
-  - Host OS security updates apply automatically via `unattended-upgrades` (Ubuntu security pocket) with automatic reboots scheduled at `05:30 UTC` (well outside the `03:15 UTC` backup and `04:00 UTC` DLM snapshot windows, reinforced by `systemd-inhibit`).
-  - Container images are updated strictly through Renovate Pull Requests bumping exact versions and SHA256 digests (`podman-auto-update.timer` stays disabled).
+  - `system.autoUpgrade` stays disabled (`false`); Ubuntu `unattended-upgrades` and `podman-auto-update` no longer apply.
+  - A scheduled weekly CI workflow opens a `flake.lock` update PR (and security advisories trigger an immediate lock-bump PR). Merging triggers `nix.yml` -> S3 binary cache -> `Selfhost-Switch`.
+  - Any remaining `oci-containers` image digests update via Renovate PRs (`ADR-0017`).
+  - Kernel updates schedule a reboot at `05:30 UTC` (outside the `03:15 UTC` backup and `04:00 UTC` DLM snapshot windows, reinforced by `systemd-inhibit`) only when `/run/booted-system/kernel` differs from `/run/current-system/kernel`.
 - **Acceptance Criteria:**
-  - `unattended-upgrades` sets `Automatic-Reboot "true"` and `Automatic-Reboot-Time "05:30"`.
-  - `systemctl is-enabled podman-auto-update.timer` returns `disabled`.
+  - `system.autoUpgrade.enable` is `false` in the evaluated NixOS config.
+  - Scheduled weekly `flake.lock` update workflow is active in `.github/workflows/`.
 
 #### `NFR-OPS-002`: Host and Application Monitoring & Alerting
 - **Priority:** Must
@@ -476,36 +491,40 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 | `FR-INFRA-001` | Multi-stack CDK (`us-west-2` + `us-east-2`) | §2.1, §2.2 | ADR-0010, ADR-0012 | `cdk synth` / `cdk deploy --all` |
 | `FR-INFRA-002` | Single-AZ NAT-less IPv4 VPC + S3 Endpoint | §2.3 | ADR-0006 | CDK unit test + VPC route check |
 | `FR-INFRA-003` | Retained EIP + 8-port Security Group (TCP-only 443) | §2.3 | ADR-0006, ADR-0007 | `scripts/verify.sh` (`nmap`) |
-| `FR-INFRA-004` | `t4g.medium`, IMDSv2 hop=2, deterministic `/srv` volume | §2.7, §3.1 | ADR-0005, ADR-0008 | `scripts/verify.sh` (IMDS + `/dev/disk/by-id` mount) |
-| `FR-INFRA-005` | Constant UserData + IMDSv2 agent tags + SSM bundle URI/SHA-256 (no AWS CLI) | §2.6, §2.7, §3.4 | ADR-0018 | `cdk diff` zero-replace test + `! command -v aws` |
-| `FR-INFRA-006` | Staging config support + `BedrockInvoke` IAM policy | §2.1, §5.4 | ADR-0004 | `cdk synth -c configFile=...` |
-| `FR-HOST-001` | Rust host agent (`vixygrey-agent`: bundle, strict render, facts, metrics, notify) | §3.1, §3.4 | ADR-0018 | Cargo unit tests + CI (`clippy`, `deny`, `audit`) + ARM64 boot |
+| `FR-INFRA-004` | `t4g.medium`, custom NixOS AMI, 30 GB root, IMDSv2 hop=2, `/srv` by label | §2.7, §3.1 | ADR-0005, ADR-0008, ADR-0020 | `amazon-init` off + IMDS + `/srv` label mount check |
+| `FR-INFRA-006` | Staging config support + IAM Identity Center permission sets | §2.1, §2.11, §5.4 | ADR-0004, ADR-0019 | `cdk synth -c configFile=...` |
+| `FR-HOST-001` | Flake-defined NixOS host (`nixos-26.11`), custom AMI, pinned UIDs/GIDs | §3.1 | ADR-0020 | `nix flake check`, `statix`, `deadnix`, AMI boot test |
+| `FR-HOST-002` | CI ARM64 build, signed S3 binary cache, OIDC + `Selfhost-Switch` deploy | §2.12, §3.1 | ADR-0020 | Merge-to-`main` pull switch + signature rejection check |
+| `FR-HOST-003` | Profile generation rollback (`configurationLimit = 10`) & kernel-diff reboot | §3.1, §5.3 | ADR-0020 | SSM rollback to generation `N-1` + kernel-diff check |
 | `FR-STORAGE-001` | Three server-accessed primary S3 buckets (`bucketPrefix`) | §2.4 | ADR-0009, ADR-0019 | CDK unit test + `aws s3api` checks |
 | `FR-STORAGE-002` | CORS on `${bucketPrefix}-ente-photos` | §2.4 | — | `curl -X OPTIONS` preflight check |
 | `FR-STORAGE-003` | Cross-region photo and drive replication to `us-east-2` | §2.4 | ADR-0012, ADR-0019 | Upload replication, delete-marker & `AccessDenied` tests |
 | `FR-STORAGE-004` | Client-encrypted direct drive bucket (`-drive`, Intelligent-Tiering) | §2.4 | ADR-0019 | CDK lifecycle/CRR test + zero instance-role access check |
 | `FR-STORAGE-005` | Cold archive bucket (`-archive`, Object Lock governance 1y, Deep Archive) | §2.4 | ADR-0019 | CDK Object Lock test + delete-denial check |
-| `FR-NET-001` | WireGuard `10.8.0.0/24` + `.secrets/clients/` profiles | §3.3, §5.3 | ADR-0001 | `wg show` + peer ping + un-masqueraded Caddy check |
-| `FR-NET-002` | `nftables` DNAT `forward`, uplink-only NAT, netavark coexistence | §3.2 | ADR-0007, ADR-0016 | External connect + `systemctl reload nftables` + `ss -tulnp` |
+| `FR-NET-001` | WireGuard `10.8.0.0/24` + `.secrets/clients/` profiles | §3.3, §5.3 | ADR-0001 | `wg show` + peer ping + un-masqueraded proxy check |
+| `FR-NET-002` | Native NixOS `nftables` firewall, uplink-only NAT, bind isolation | §3.2 | ADR-0007, ADR-0016, ADR-0020 | External `nmap` + `ss -tulnp` bind check |
 | `FR-NET-003` | Split-horizon DNS on Blocky from canonical `serviceHostnames` (9 names) | §4.2 | ADR-0016, ADR-0019 | `dig @10.8.0.1` vs `dig @1.1.1.1` for all hostnames |
 | `FR-NET-004` | Reverse proxy (Caddy; Ferron deferred) TCP-only TLS & VPN-gated admin paths | §4.3, App. A | ADR-0016, ADR-0018, ADR-0019 | Off-VPN (`404`, incl. spoofed XFF) vs On-VPN (`200`/`302`) |
-| `FR-SVC-001` | Forgejo rootless LTS + scoped deploy keys + branch protection | §4.4 | ADR-0007, ADR-0013..0015 | Deploy key clone/push + force-push rejection |
-| `FR-SVC-002` | Stalwart 1.x declarative plan + Route 53 DNS-01 + S3 + SES | §2.8, §4.6 | ADR-0002, ADR-0009 | External mail SPF/DKIM/DMARC + JMAP/DAV |
-| `FR-SVC-004` | Ente (`ghcr.io/ente/*`, `ENTE_API_ORIGIN`, Postgres) on S3 | §4.8 | ADR-0003, ADR-0012 | Photo upload + CRR + public album check |
-| `FR-SVC-005` | ntfy 2.x declarative auth (`*:up*:write-only`) + `127.0.0.1:2586` | §4.5 | — | Anonymous `/up*` POST + loopback `/alerts` POST |
-| `FR-SVC-006` | FreshRSS (GReader API) + Linkding | §4.7 | — | GReader API auth + bookmark creation |
-| `FR-SVC-008` | Desktop Bedrock via IAM Identity Center | §2.7, §5.4 | ADR-0004 | `aws bedrock` call via desktop SSO |
+| `FR-SVC-001` | Native Forgejo LTS (or pending Soft-Serve) + scoped deploy keys + branch protection | §4.4 | ADR-0007, ADR-0013..0015, ADR-0020 | Deploy key clone/push + force-push rejection |
+| `FR-SVC-002` | Stalwart 1.x declarative config + Route 53 DNS-01 + S3 + SES | §2.8, §4.6 | ADR-0002, ADR-0009, ADR-0020 | External mail SPF/DKIM/DMARC + JMAP/DAV |
+| `FR-SVC-004` | Ente (`services.ente` or loopback OCI + PostgreSQL) on S3 | §4.8 | ADR-0003, ADR-0012, ADR-0020 | Photo upload + CRR + public album check |
+| `FR-SVC-005` | ntfy 2.x (`services.ntfy-sh`) declarative auth (`*:up*:write-only`) + `127.0.0.1:2586` | §4.5 | ADR-0020 | Anonymous `/up*` POST + loopback `/alerts` POST |
+| `FR-SVC-006` | FreshRSS (pending Miniflux) + Linkding (pending keep/drop) | §4.7 | ADR-0020 | GReader API auth + bookmark check |
+| `FR-SVC-008` | Desktop Bedrock via IAM Identity Center | §2.7, §2.11, §5.4 | ADR-0004 | `aws bedrock` call via desktop SSO |
 | `FR-CLIENT-001` | Zero-knowledge `rclone crypt` desktop bisync, media mount, archive & Termux | §2.11, §4.9 | ADR-0013, ADR-0019 | Encrypted object inspection, bisync `--resync`, archive restore |
-| `NFR-SEC-001` | Zero secrets/metadata in Git; SSM `/vixygrey-server/*` `0600` | §2.5, §5.3 | — | CI `gitleaks` + `check-privacy.sh` + host stat |
-| `NFR-SEC-002` | Explicit S3 `Deny` + zero drive/archive access + dual SSM path ARN | §2.7 | ADR-0019 | Version-delete denial + `get-parameters-by-path` |
-| `NFR-SEC-003` | Hardened Podman Quadlets, digest pinning (Renovate), and `crun`/gated `youki` policy | §4.1 | ADR-0017, ADR-0018 | CI `quadlet -dryrun` + `podman inspect` + `T5.7` soak |
-| `NFR-SEC-004` | Stalwart Auto-ban + Forgejo SSH `nftables` rate limit | §3.2, §4.6 | — | Stalwart plan check + SSH burst test |
-| `NFR-SEC-005` | Pinned SHA-256 manifest (`host/manifest/binaries.toml`) fail-closed install | §3.5 | ADR-0018 | Checksum-mismatch fail-closed test + Renovate tracking |
+| `NFR-SEC-001` | Zero secrets/metadata in Git; SSM `/vixygrey-server/*` | §2.5, §3.3, §5.3 | — | CI `gitleaks` + `check-privacy.sh` |
+| `NFR-SEC-002` | Explicit S3 `Deny` + zero drive/archive access + dual SSM path ARN | §2.7 | ADR-0019, ADR-0020 | Version-delete denial + `get-parameters-by-path` |
+| `NFR-SEC-003` | Native NixOS modules first; loopback-only digest-pinned `oci-containers` | §4.1 | ADR-0017, ADR-0018, ADR-0020 | `ss -tulnp` + `podman inspect` (if any OCI active) |
+| `NFR-SEC-004` | Stalwart Auto-ban + Git SSH `nftables` rate limit | §3.2, §4.6 | — | Stalwart config check + SSH burst test |
+| `NFR-SEC-005` | Supply-chain pinning via `flake.lock`, Nix hashes & signed binary cache | §3.1 | ADR-0018, ADR-0020 | `nix flake check` + unsigned path rejection |
 | `NFR-SEC-006` | Device IAM Identity Center (`DriveSync`/`ArchiveWrite`), phone fallback, crypt key escrow | §2.11, §4.9 | ADR-0013, ADR-0019 | Policy deny tests + escrow/lost-device runbooks |
-| `NFR-PRIV-001` | Journald 14d/256M cap + reverse proxy access logs off | §3.1, §4.3 | ADR-0018 | Journald config + proxy config validation |
-| `NFR-RES-001` | 2.0-2.1 GB container cap sum (10 containers) + 2 GB swap | §3.1, §4.1 | ADR-0018, ADR-0019 | `podman stats` + `free -m` check |
-| `NFR-BKP-001` | Nightly online dumps + `rustic` TOML backup + weekly `restic check` + `backup.timer` | §5.1 | ADR-0018, ADR-0019 | `backup-to-s3.sh` + `restic snapshots` + `restic check` |
-| `NFR-OPS-001` | `unattended-upgrades` (05:30 UTC) + Renovate PRs (no auto-update) | §3.1, §4.1 | ADR-0017 | Apt config + `podman-auto-update.timer` disabled |
-| `NFR-OPS-002` | CloudWatch alarms, DLM snapshots, `vixygrey-agent` ntfy/metric timers | §2.9, §5.2 | ADR-0018 | Alarm state + `OnFailure` trigger check |
+| `NFR-SEC-007` | Systemd sandboxing (`ProtectSystem=strict`, etc.; exposure `<= 4.0`) | §4.1 | ADR-0020 | `systemd-analyze security <unit>` |
+| `NFR-SEC-008` | Zero secrets in `/nix/store`; tmpfs `/run/secrets` `0400` via `selfhost-secrets.service` | §3.3 | ADR-0020 | `mount` + `stat /run/secrets/*` + store audit |
+| `NFR-PRIV-001` | Journald 14d/256M cap + reverse proxy access logs off | §3.1, §4.3 | ADR-0018, ADR-0020 | Journald config + proxy config validation |
+| `NFR-RES-001` | < 2.0 GB native service memory + 30 GB root `nix.gc` + 2 GB swap | §3.1, §4.1 | ADR-0018, ADR-0019, ADR-0020 | `free -m` + `nix.gc` timer check |
+| `NFR-BKP-001` | Nightly online dumps + `rustic` TOML backup + weekly `restic check` (`backup.nix`) | §5.1 | ADR-0018, ADR-0019, ADR-0020 | `backup.service` + `restic snapshots` + `restic check` |
+| `NFR-BKP-002` | RPO 24h / RTO <= 2h + alternating `rustic`/`restic` restore drills (`T5.6`) | §5.1 | ADR-0018, ADR-0020 | Full bare-metal restore drill (both tools) |
+| `NFR-OPS-001` | Weekly `flake.lock` PRs + `Selfhost-Switch` + kernel-diff `05:30 UTC` reboot | §3.1, §4.1 | ADR-0017, ADR-0020 | `system.autoUpgrade = false` + weekly lock workflow |
+| `NFR-OPS-002` | CloudWatch alarms, DLM snapshots, systemd `OnFailure` ntfy/metric timers | §2.9, §5.2 | ADR-0018, ADR-0020 | Alarm state + `OnFailure` trigger check |
 | `NFR-OPS-003` | Total cost, `UsageTypeGroup` egress, and Marketplace/AI Bedrock budgets | §2.10 | — | CDK budget assertion + AI budget verification |
-| `NFR-OPS-004` | Chrony locked to Amazon Time Sync `169.254.169.123` | §3.1 | — | `chronyc tracking` verification |
+| `NFR-OPS-004` | Chrony (`services.chrony`) locked to Amazon Time Sync `169.254.169.123` | §3.1 | ADR-0020 | `chronyc tracking` verification |
