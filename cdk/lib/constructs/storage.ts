@@ -26,7 +26,7 @@ export class StorageConstruct extends Construct {
   public readonly backupsBucket: s3.Bucket;
   public readonly driveBucket: s3.Bucket;
   public readonly archiveBucket: s3.Bucket;
-  /** Strictly the 3 server-accessed buckets granted to EC2-VesperCloud-Role. */
+  /** Strictly the 3 server-accessed buckets granted to EC2-WychHollow-Role. */
   public readonly primaryBuckets: readonly s3.Bucket[];
   public readonly replicationRole: iam.Role;
   public readonly photoReplicaBucketArn: string;

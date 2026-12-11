@@ -12,7 +12,7 @@ import { createTestApp } from './test-helpers';
 function synthMainTemplate(): Template {
   const app = createTestApp();
   const config = loadConfig('config.example.json');
-  const stack = new SelfhostStack(app, 'VesperCloudStack', {
+  const stack = new SelfhostStack(app, 'WychHollowStack', {
     env: { account: config.accountId, region: config.awsRegion },
     config,
   });
@@ -27,7 +27,7 @@ describe('ComputeConstruct', () => {
 
     template.resourceCountIs('AWS::EC2::LaunchTemplate', 1);
     template.hasResourceProperties('AWS::EC2::LaunchTemplate', {
-      LaunchTemplateName: 'vesper-cloud-lt',
+      LaunchTemplateName: 'wychhollow-lt',
       LaunchTemplateData: {
         ImageId: config.amiId,
         InstanceType: 't4g.medium',
@@ -60,7 +60,7 @@ describe('ComputeConstruct', () => {
     expect(ubuntuParam).toBeUndefined();
   });
 
-  test('attaches standalone retained 40 GB encrypted gp3 /srv volume tagged vesperine-srv and associates retained Elastic IP', () => {
+  test('attaches standalone retained 40 GB encrypted gp3 /srv volume tagged wych-srv and associates retained Elastic IP', () => {
     template.resourceCountIs('AWS::EC2::Volume', 1);
     template.hasResource('AWS::EC2::Volume', {
       DeletionPolicy: 'Retain',
@@ -84,7 +84,7 @@ describe('ComputeConstruct', () => {
     template.resourceCountIs('AWS::EC2::EIPAssociation', 1);
   });
 
-  test('EC2 instance sets Name=vesperine, Project=vesper-cloud, and selfhost=server target tag', () => {
+  test('EC2 instance sets Name=wych, Project=wychhollow, and selfhost=server target tag', () => {
     template.hasResourceProperties('AWS::EC2::Instance', {
       Tags: Match.arrayWith([
         { Key: 'Name', Value: HOST_NAME },
@@ -94,9 +94,9 @@ describe('ComputeConstruct', () => {
     });
   });
 
-  test('EC2-VesperCloud-Role has explicit S3 version-purge Deny, Nix cache read-only, isolated /secrets SSM grant, Route 53 ACME DNS-01, zero Bedrock, and zero replica bucket access', () => {
+  test('EC2-WychHollow-Role has explicit S3 version-purge Deny, Nix cache read-only, isolated /secrets SSM grant, Route 53 ACME DNS-01, zero Bedrock, and zero replica bucket access', () => {
     template.hasResourceProperties('AWS::IAM::Role', {
-      RoleName: 'EC2-VesperCloud-Role',
+      RoleName: 'EC2-WychHollow-Role',
       ManagedPolicyArns: [
         {
           'Fn::Join': [
@@ -136,7 +136,7 @@ describe('ComputeConstruct', () => {
               's3:PutLifecycleConfiguration',
             ]),
           }),
-          // Dual-ARN SSM grant isolated strictly to /vesper-cloud/secrets
+          // Dual-ARN SSM grant isolated strictly to /wychhollow/secrets
           Match.objectLike({
             Sid: 'ReadSelfhostRuntimeSecrets',
             Effect: 'Allow',
@@ -146,8 +146,8 @@ describe('ComputeConstruct', () => {
               'ssm:GetParametersByPath',
             ]),
             Resource: Match.arrayWith([
-              'arn:aws:ssm:us-west-2:123456789012:parameter/vesper-cloud/secrets',
-              'arn:aws:ssm:us-west-2:123456789012:parameter/vesper-cloud/secrets/*',
+              'arn:aws:ssm:us-west-2:123456789012:parameter/wychhollow/secrets',
+              'arn:aws:ssm:us-west-2:123456789012:parameter/wychhollow/secrets/*',
             ]),
           }),
           // Single-parameter read for Selfhost-Switch deploy path
@@ -156,7 +156,7 @@ describe('ComputeConstruct', () => {
             Effect: 'Allow',
             Action: 'ssm:GetParameter',
             Resource:
-              'arn:aws:ssm:us-west-2:123456789012:parameter/vesper-cloud/deploy/system-path',
+              'arn:aws:ssm:us-west-2:123456789012:parameter/wychhollow/deploy/system-path',
           }),
           // Route 53 ACME DNS-01 restricted to _acme-challenge.* TXT
           Match.objectLike({
@@ -171,12 +171,12 @@ describe('ComputeConstruct', () => {
               },
             },
           }),
-          // CloudWatch custom metrics scoped to VesperCloud namespace
+          // CloudWatch custom metrics scoped to WychHollow namespace
           Match.objectLike({
             Effect: 'Allow',
             Action: 'cloudwatch:PutMetricData',
             Condition: {
-              StringEquals: { 'cloudwatch:namespace': 'VesperCloud' },
+              StringEquals: { 'cloudwatch:namespace': 'WychHollow' },
             },
           }),
           // Read-only weekly digest telemetry (Cost Explorer + CloudWatch, ADR-0021 §6.4)

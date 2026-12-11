@@ -5,7 +5,7 @@
   aws-lc,
 }:
 rustPlatform.buildRustPackage {
-  pname = "vesperine";
+  pname = "wych";
   version = "0.2.0";
 
   src = ../../agent;
@@ -20,9 +20,9 @@ rustPlatform.buildRustPackage {
   doCheck = true;
 
   meta = {
-    description = "Unified NixOS host binary for vesperine (SSM secrets, weekly digest, Dracula-Sakura MOTD)";
+    description = "Unified NixOS host binary for wych (SSM secrets, weekly digest, Dracula-Sakura MOTD)";
     license = lib.licenses.mit;
-    mainProgram = "vesperine";
+    mainProgram = "wych";
     platforms = lib.platforms.linux;
   };
 }

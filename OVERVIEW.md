@@ -1,7 +1,7 @@
 # Self-Hosted Cloud, AI & Privacy Gateway on AWS — Project Overview
 
 > **Status:** Architecture Narrative (Rev 3). For normative implementation details, exact image versions/digests, paths, and acceptance criteria, see [`specs/design.md`](./specs/design.md) and [`specs/requirements.md`](./specs/requirements.md) (precedence defined in [`AGENTS.md`](./AGENTS.md) §5).
-> **Project / Host Identifiers:** `vesper-cloud` (SSM secrets prefix `/vesper-cloud/secrets/*`, non-identifying S3 `bucketPrefix` such as `vc-000000`); NixOS host **`vesperine`** (Dracula-Sakura theme from pinned `vixygrey-linux-setup` `theme/palette.json`).
+> **Project / Host Identifiers:** `wychhollow` (SSM secrets prefix `/wychhollow/secrets/*`, non-identifying S3 `bucketPrefix` such as `vc-000000`); NixOS host **`wych`** (Dracula-Sakura theme from pinned `vixygrey-linux-setup` `theme/palette.json`).
 > **Convention:** `<domain>` is the apex domain you own; `<region>` is the AWS region.
 
 ---
@@ -53,7 +53,7 @@ Replace a set of commercial cloud services with modular, open-source services th
 | Shell history sync | **Atuin** (VPN-only, shared PostgreSQL) | End-to-end encrypted on clients; registration closed (`ADR-0021`) |
 | Commercial VPN (partial) | **WireGuard** + **Blocky** | Trusted egress + split-horizon DNS filtering, *not* anonymity |
 | Hosted AI coding tools | **Amazon Bedrock** from the desktop harness | Direct HTTPS via IAM Identity Center (`ADR-0004`) |
-| Host ops / backups / digest | **`vesperine`** Rust binary (`secrets`, `digest`, `motd`) + **`rustic`** + **`restic`** (verifier) | Weekly digest to ntfy; reverse proxy is Caddy (Ferron deferred after PoC) |
+| Host ops / backups / digest | **`wych`** Rust binary (`secrets`, `digest`, `motd`) + **`rustic`** + **`restic`** (verifier) | Weekly digest to ntfy; reverse proxy is Caddy (Ferron deferred after PoC) |
 ### 1.3 Non-goals (v1)
 
 - High availability. This is a single host in a single AZ; recovery comes from backups.
@@ -77,7 +77,7 @@ Replace a set of commercial cloud services with modular, open-source services th
 
 | # | Principle | What it means in practice |
 |---|---|---|
-| P1 | **Everything as code** | AWS CDK defines every AWS resource; `flake.nix` defines the entire `vesperine` NixOS host. Nothing is configured by hand except the documented manual steps. |
+| P1 | **Everything as code** | AWS CDK defines every AWS resource; `flake.nix` defines the entire `wych` NixOS host. Nothing is configured by hand except the documented manual steps. |
 | P2 | **Small, single-purpose services** | 9 native Go/Rust/PostgreSQL services, no monoliths, one systemd-sandboxed unit per concern. |
 | P3 | **Declarative NixOS host** | NixOS (`nixos-26.11`) configured by a flake (`ADR-0020`, `ADR-0021`): 100% native systemd-sandboxed modules (`<= 4.0` exposure), zero OCI containers required. |
 | P4 | **Minimal long-lived credentials** | Use the instance profile and IMDSv2 on EC2 and IAM Identity Center on devices. Server secrets live in SSM and materialize into tmpfs `/run/secrets` (`0400`), never `/nix/store`. |
@@ -100,7 +100,7 @@ Replace a set of commercial cloud services with modular, open-source services th
             └─────────────────────┬──────────────────────────┘
                                   │
                      ┌────────────▼────────────┐   Security Group (6 rules):
-                     │ vesperine · t4g.medium   │   TCP 25, 443, 465, 587, 993
+                     │ wych · t4g.medium   │   TCP 25, 443, 465, 587, 993
                      │ NixOS nixos-26.11 flake │   UDP 51820 (NO public 22/80)
                      │ native nftables FW      │
                      └────────────┬────────────┘
@@ -202,7 +202,7 @@ All buckets: `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enfo
 
 **Cross-region replication [D12, ADR-0019]:** a second CDK stack in `replicaRegion` (`us-east-2`) owns both replica buckets (`ente-photos-replica` and `drive-replica`). S3 replicates with dedicated service roles (`s3.amazonaws.com`), never the instance role or device permission sets (which have **no access** to either replica). Delete-marker replication is **off**, so deletes on the primary never reach the replicas.
 
-### 4.5 IAM — instance role `EC2-VesperCloud-Role` and Device Permission Sets
+### 4.5 IAM — instance role `EC2-WychHollow-Role` and Device Permission Sets
 
 | Statement | Actions | Resources |
 |---|---|---|
@@ -210,9 +210,9 @@ All buckets: `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enfo
 | S3 bucket list | `s3:ListBucket`, `ListBucketMultipartUploads`, `GetBucketLocation` | those three server-accessed bucket ARNs |
 | **Explicit deny** | `s3:DeleteObjectVersion`, `PutBucketVersioning`, `PutLifecycleConfiguration`, `PutBucketPolicy`, `DeleteBucket` | those three server-accessed buckets |
 | Nix binary cache | `s3:GetObject`, `s3:ListBucket` | `<bucket-prefix>-nix-cache` (read-only pull for `Selfhost-Switch`) |
-| Secrets | `ssm:GetParameter(s)`, `GetParametersByPath`, `kms:Decrypt` (aws/ssm) | `arn:aws:ssm:<region>:<acct>:parameter/vesper-cloud` and `parameter/vesper-cloud/*` |
+| Secrets | `ssm:GetParameter(s)`, `GetParametersByPath`, `kms:Decrypt` (aws/ssm) | `arn:aws:ssm:<region>:<acct>:parameter/wychhollow` and `parameter/wychhollow/*` |
 | ACME DNS-01 [D2, ADR-0021] | `route53:ChangeResourceRecordSets` limited by `_acme-challenge.*` and `TXT`; plus `route53:GetChange`, `ListResourceRecordSets` | the hosted zone (shared by Stalwart and Caddy wildcard `*.<domain>`) |
-| Telemetry & weekly digest | `cloudwatch:PutMetricData` (`VesperCloud`); read-only `ce:GetCostAndUsage`, `ce:GetCostForecast`, `cloudwatch:GetMetricData`, `cloudwatch:DescribeAlarms` | `*` |
+| Telemetry & weekly digest | `cloudwatch:PutMetricData` (`WychHollow`); read-only `ce:GetCostAndUsage`, `ce:GetCostForecast`, `cloudwatch:GetMetricData`, `cloudwatch:DescribeAlarms` | `*` |
 | Break-glass | `AmazonSSMManagedInstanceCore` (managed) | — |
 | ~~Bedrock / Drive / Archive~~ | **Not on instance role.** Granted to desktop/phone identities via IAM Identity Center (`BedrockInvoke`, `DriveSync`, `ArchiveWrite`) | — |
 
@@ -220,10 +220,10 @@ All buckets: `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enfo
 
 | User | Permission | Secret location |
 |---|---|---|
-| `ses-smtp-relay` | `ses:SendRawEmail` on the `<domain>` identity | `/vesper-cloud/stalwart/ses_smtp_{user,password}` |
-| `ente-s3` *(only if museum can't use the instance profile, D3)* | S3 R/W on `<bucket-prefix>-ente-photos` only | `/vesper-cloud/ente/s3_{key,secret}` |
-| `stalwart-acme` *(only if Stalwart's Route 53 provider can't use the instance profile, D2)* | The ACME DNS-01 statement above | `/vesper-cloud/stalwart/acme_{key,secret}` |
-| `stalwart-s3` *(only if Stalwart's S3 store can't use the instance profile, D9)* | S3 R/W on `<bucket-prefix>-mail-blobs` only | `/vesper-cloud/stalwart/s3_{key,secret}` |
+| `ses-smtp-relay` | `ses:SendRawEmail` on the `<domain>` identity | `/wychhollow/stalwart/ses_smtp_{user,password}` |
+| `ente-s3` *(only if museum can't use the instance profile, D3)* | S3 R/W on `<bucket-prefix>-ente-photos` only | `/wychhollow/ente/s3_{key,secret}` |
+| `stalwart-acme` *(only if Stalwart's Route 53 provider can't use the instance profile, D2)* | The ACME DNS-01 statement above | `/wychhollow/stalwart/acme_{key,secret}` |
+| `stalwart-s3` *(only if Stalwart's S3 store can't use the instance profile, D9)* | S3 R/W on `<bucket-prefix>-mail-blobs` only | `/wychhollow/stalwart/s3_{key,secret}` |
 | `phone-drive` *(documented mobile fallback only if Termux SSO device-code login proves unworkable, ADR-0019)* | `DriveSync` policy on `<bucket-prefix>-drive` only (no archive or replica access) | Phone's secret manager entry (rotated every 90 days; never in SSM) |
 
 ### 4.6 DNS & email identity — `DnsMailConstruct`
@@ -251,11 +251,11 @@ The existing zone is found with `HostedZone.fromLookup` (the stack needs explici
 | Monthly cost budget | Alerts at 80% actual and 100% forecast → `alertEmail` |
 | Data-transfer-out usage budget | Alerts at 70 GB and 90 GB of the 100 GB/month free allowance (`UsageTypeGroup` internet egress) |
 | Bedrock & Marketplace AI budget | Covers `AWS Marketplace` + `Amazon Bedrock` + AWS AI Cost Budget (`All models`) |
-| `vesperine-status-check-system` | **EC2 recover** action + SNS |
-| `vesperine-status-check-instance` | SNS |
-| `vesperine-cpu-surplus-credits` | SNS [D5] |
-| `vesperine-backup-heartbeat` | Custom metric `VesperCloud/BackupSuccess`; alarm on **missing data** > 26 h |
-| Route 53 public health checks (`VesperCloudHealthStack` in `us-east-1`, `ADR-0021`) | HTTPS `mail.<domain>/healthz/live`, TCP `mail.<domain>:25`, HTTPS `ntfy.<domain>/v1/health` → `us-east-1` SNS |
+| `wych-status-check-system` | **EC2 recover** action + SNS |
+| `wych-status-check-instance` | SNS |
+| `wych-cpu-surplus-credits` | SNS [D5] |
+| `wych-backup-heartbeat` | Custom metric `WychHollow/BackupSuccess`; alarm on **missing data** > 26 h |
+| Route 53 public health checks (`WychHollowHealthStack` in `us-east-1`, `ADR-0021`) | HTTPS `mail.<domain>/healthz/live`, TCP `mail.<domain>:25`, HTTPS `ntfy.<domain>/v1/health` → `us-east-1` SNS |
 ---
 
 ## 5. Network & Access Model
@@ -273,7 +273,7 @@ The existing zone is found with `HostedZone.fromLookup` (the stack needs explici
 - Server and peer keys are generated **once**, stored in SSM, and materialized into `/run/secrets` (`0400`) on boot, never regenerated.
 - AWS source/destination checking stays **on**, because masquerading makes VPN egress traffic look like it originates from the instance.
 
-### 5.2 Host firewall (`nix/hosts/server/firewall.nix`, `inet vesperine`)
+### 5.2 Host firewall (`nix/hosts/server/firewall.nix`, `inet wych`)
 
 ```
 input  (policy drop)
@@ -328,11 +328,11 @@ All 9 host services run as **native NixOS modules** (`nixos-26.11`, zero OCI con
 ### 6.1 Service notes
 
 - **Stalwart 1.x:** DNS-01 ACME for `mail.<domain>` [D2], S3 blob store `<bucket-prefix>-mail-blobs` [D9], SES `:587` relay with Easy DKIM, Auto-ban, and CalDAV **VTODO task lists** (`ADR-0021`).
-- **`soft-serve`:** Holds private repos, the secret manager's ciphertext repo (§6.2), the Obsidian vault (including bookmarks), and `chezmoi` dotfiles. Per-device users scoped strictly to required repos; flake-managed `pre-receive` hook blocks non-FF pushes and branch deletion; 🌙 welcome README.
+- **`soft-serve`:** Holds private repos, the secret manager's ciphertext repo (§6.2), the Obsidian vault (including bookmarks), and `chezmoi` dotfiles. Per-device users scoped strictly to required repos; flake-managed `pre-receive` hook blocks non-FF pushes and branch deletion; 🍄 welcome README.
 - **Ente API:** Mobile and desktop apps point at `https://photos-api.<domain>` over VPN; web apps (`photos.`, `albums.`) dropped (`ADR-0021`).
 - **Miniflux:** Native API for desktop, Fever/Google Reader APIs for phone, Dracula-Sakura CSS applied idempotently via API on switch.
 - **Atuin:** E2E encrypted shell history sync over VPN; `openRegistration = false` after signup; encryption key in offline escrow.
-- **ntfy:** `deny-all` default via `services.ntfy-sh.environmentFile = "/run/secrets/ntfy.env"` (zero tokens in `/nix/store`), `*:up*:write-only` for UnifiedPush, `server` (`alerts` & `digest`), and `desktop` (revocable write-only token on `agents` & `alerts`; 🌙 done, ❓ needs input, 🦇 failed).
+- **ntfy:** `deny-all` default via `services.ntfy-sh.environmentFile = "/run/secrets/ntfy.env"` (zero tokens in `/nix/store`), `*:up*:write-only` for UnifiedPush, `server` (`alerts` & `digest`), and `desktop` (revocable write-only token on `agents` & `alerts`; 🍄 done, ❓ needs input, 🦇 failed).
 
 ### 6.2 Secrets, Obsidian vault & `chezmoi` on `soft-serve`
 
@@ -350,7 +350,7 @@ Passwords and secrets come from your own client-encrypted secret manager, synced
 ### 6.3 Systemd startup order
 
 ```
-selfhost-secrets.service (vesperine secrets → tmpfs /run/secrets)
+selfhost-secrets.service (wych secrets → tmpfs /run/secrets)
   ├──► wireguard-wg0 ──► blocky, sshd (10.8.0.1:2222), soft-serve (10.8.0.1:22)
   ├──► postgresql ──► ente-museum, miniflux, atuin
   ├──► stalwart, ntfy-sh
@@ -386,20 +386,20 @@ App mail:  Ente ─► stalwart:587 (internal `ente@` creds) ─► SES
 
 | Secret | Generated | Stored | Consumed by |
 |---|---|---|---|
-| WireGuard server private key | Once (`scripts/gen-wireguard.sh`) | SSM `/vesper-cloud/wireguard/*` | `vesperine secrets` → `/run/secrets/wg-server-private-key` |
+| WireGuard server private key | Once (`scripts/gen-wireguard.sh`) | SSM `/wychhollow/wireguard/*` | `wych secrets` → `/run/secrets/wg-server-private-key` |
 | WireGuard peer keys | Once | `.secrets/clients/` + secret manager | clients |
-| `rustic`/`restic` repository password | Once | SSM `/vesper-cloud/restic/password` **+ offline escrow** | `backup.nix` (`/run/secrets/restic-password`) |
+| `rustic`/`restic` repository password | Once | SSM `/wychhollow/restic/password` **+ offline escrow** | `backup.nix` (`/run/secrets/restic-password`) |
 | SES SMTP user/password | IAM user + SigV4 derivation | SSM | Stalwart |
 | Ente `key.encryption`, `key.hash`, `jwt.secret`, DB & SMTP | Once | SSM | `services.ente` |
 | Miniflux admin credentials | Once | SSM | `services.miniflux` (`adminCredentialsFile`) |
-| `ntfy` admin/server hashes & `server`/`agents` tokens | Once | SSM (desktop `agents` plaintext in secret manager only) | `services.ntfy-sh`, `vesperine` |
+| `ntfy` admin/server hashes & `server`/`agents` tokens | Once | SSM (desktop `agents` plaintext in secret manager only) | `services.ntfy-sh`, `wych` |
 | `soft-serve` admin pubkey & SSH host Ed25519 key | Once | SSM | `services.soft-serve`, `services.openssh` |
 | Client-only keys (`drive-crypt`, `archive-crypt`, **Atuin** key) | On devices | Secret manager **+ offline escrow** (never in SSM or on host) | Desktop / phone clients |
 
 ### 8.2 Rules
 
 1. No secret (and no `sops-nix`/`agenix` ciphertext) appears in CDK source, Nix files, or Git history.
-2. `vesperine secrets` writes runtime secrets strictly onto **tmpfs** `/run/secrets/` (`0400`, owned by the consuming pinned UID); zero secret values enter world-readable `/nix/store`.
+2. `wych secrets` writes runtime secrets strictly onto **tmpfs** `/run/secrets/` (`0400`, owned by the consuming pinned UID); zero secret values enter world-readable `/nix/store`.
 3. Rotation: SES SMTP and optional fallback IAM-user keys yearly (90 days for optional `phone-drive`).
 4. **Offline escrow:** Keep the `rustic`/`restic` password, `drive-crypt` & `archive-crypt` keys, and the **Atuin** encryption key in the secret manager *and* in an offline physical/hardware escrow (`docs/runbooks/crypt-key-escrow.md`).
 
@@ -426,9 +426,9 @@ App mail:  Ente ─► stalwart:587 (internal `ente@` creds) ─► SES
 | Documents & media (`drive-crypt`) | S3 `<bucket-prefix>-drive` (`INTELLIGENT_TIERING`) + desktop local docs | `us-east-2` `<bucket-prefix>-drive-replica` (delete-marker replication off) | Zero-knowledge `rclone crypt`; desktop `bisync` for `docs/`; on-demand mount/copy for `media/`; offline key escrow required |
 | Cold archives (`archive-crypt`) | S3 `<bucket-prefix>-archive` (`DEEP_ARCHIVE`) | Multi-AZ S3 durability (no CRR by default) | S3 Object Lock governance (1 year); hours to restore; offline key escrow required |
 | Host config | Git (this repo flake) + signed closures in `<bucket-prefix>-nix-cache` | — | Reproducible from `flake.lock` |
-| Secrets | SSM Parameter Store | Offline escrow for `rustic`/`restic`, `drive-crypt`, `archive-crypt`, and Atuin keys | Client keys never stored in SSM or on `vesperine` |
+| Secrets | SSM Parameter Store | Offline escrow for `rustic`/`restic`, `drive-crypt`, `archive-crypt`, and Atuin keys | Client keys never stored in SSM or on `wych` |
 
-**Growth watchlist:** `/srv` usage (alarm at 75%), Stalwart store size, `/nix/store` size (weekly `nix.gc` + reported in `vesperine digest`).
+**Growth watchlist:** `/srv` usage (alarm at 75%), Stalwart store size, `/nix/store` size (weekly `nix.gc` + reported in `wych digest`).
 ---
 
 ## 10. Backup & Disaster Recovery
@@ -455,8 +455,8 @@ App mail:  Ente ─► stalwart:587 (internal `ente@` creds) ─► SES
    - sqlite3 .backup for active SQLite services
    - pg_dumpall | zstd for PostgreSQL
    - Stalwart 1.x built-in online RocksDB checkpoint backup (zero downtime)
-2. rustic -P /etc/rustic/vesper-cloud.toml backup   (password from tmpfs /run/secrets; backs up /srv)
-3. rustic -P /etc/rustic/vesper-cloud.toml forget   (prune = true; keep 7 daily / 4 weekly / 6 monthly)
+2. rustic -P /etc/rustic/wychhollow.toml backup   (password from tmpfs /run/secrets; backs up /srv)
+3. rustic -P /etc/rustic/wychhollow.toml forget   (prune = true; keep 7 daily / 4 weekly / 6 monthly)
 4. restic check --read-data-subset=5%                  (weekly independent second-implementation check)
 5. On success: publish CloudWatch BackupSuccess = 1; notify loopback ntfy (priority low)
    On failure: notify loopback ntfy (priority high); missing heartbeat triggers CloudWatch alarm
@@ -491,14 +491,14 @@ Repository: `${bucketPrefix}-ec2-backups` (S3 Standard, IMDSv2 instance profile)
 
 | Signal | Source | Destination |
 |---|---|---|
-| Host/system impairment | CloudWatch `vesperine-*` status checks | SNS → email; auto-recover |
-| Public endpoint outage | Route 53 health checks (`mail./healthz/live`, `mail.:25`, `ntfy./v1/health` in `VesperCloudHealthStack` `us-east-1`) | CloudWatch alarm → `us-east-1` SNS → email |
-| Backup success | Custom metric `VesperCloud/BackupSuccess` + ntfy | CloudWatch alarm on missing data > 26 h; ntfy `alerts` |
+| Host/system impairment | CloudWatch `wych-*` status checks | SNS → email; auto-recover |
+| Public endpoint outage | Route 53 health checks (`mail./healthz/live`, `mail.:25`, `ntfy./v1/health` in `WychHollowHealthStack` `us-east-1`) | CloudWatch alarm → `us-east-1` SNS → email |
+| Backup success | Custom metric `WychHollow/BackupSuccess` + ntfy | CloudWatch alarm on missing data > 26 h; ntfy `alerts` |
 | Service failure | systemd `OnFailure=notify-ntfy@%n.service` | ntfy `alerts` (🦇 `bat`) |
 | Disk usage > 75% | `disk-check.timer` | ntfy `alerts` + CloudWatch metric |
-| Cert expiry < 14 days | `cert-check.timer` (wildcard `*.<domain>` + Stalwart `:993`) | ntfy `alerts` + `vesperine digest` |
-| Weekly health & cost digest | `vesperine digest` (Sunday evening UTC) | ntfy `digest` (🌙 `crescent_moon`, Markdown) |
-| Agent run notifications | Desktop harness → ntfy `agents` (write-only token) | Phone ntfy (🌙 done, ❓ input, 🦇 failed) |
+| Cert expiry < 14 days | `cert-check.timer` (wildcard `*.<domain>` + Stalwart `:993`) | ntfy `alerts` + `wych digest` |
+| Weekly health & cost digest | `wych digest` (Sunday evening UTC) | ntfy `digest` (🍄 `mushroom`, Markdown) |
+| Agent run notifications | Desktop harness → ntfy `agents` (write-only token) | Phone ntfy (🍄 done, ❓ input, 🦇 failed) |
 | Cost / egress / Bedrock | AWS Budgets + AWS AI Cost Budget | email / SNS |
 | Mail bounce/complaint rate | SES configuration set → SNS | email |
 
@@ -514,7 +514,7 @@ Client choice is personal and isn't prescribed here [D11]. Any client that speak
 
 | Function | Protocol | Endpoint |
 |---|---|---|
-| VPN | WireGuard (split tunnel + full-tunnel profile) | peer `10.8.0.3` (`vesperine`) |
+| VPN | WireGuard (split tunnel + full-tunnel profile) | peer `10.8.0.3` (`wych`) |
 | Mail | JMAP (or IMAP 993 + submission 465/587) | `https://mail.<domain>/.well-known/jmap` |
 | Calendar / contacts / tasks | CalDAV (events + **VTODO tasks**) / CardDAV | `https://mail.<domain>` (SRV and `/.well-known` discovery) |
 | Drive (documents & media) | `rclone crypt` direct to S3 (`DriveSync` SSO profile) | `s3://<bucket-prefix>-drive` (`docs/` via scheduled `bisync`; `media/` via `mount` / `copy`) |
@@ -604,19 +604,19 @@ Levers: a 1-year Compute Savings Plan (~33% off compute) or downsizing to `t4g.s
 ├── flake.nix / flake.lock       ← NixOS host flake (nixos-26.11 + vixygrey-linux-setup palette)
 ├── nix/
 │   ├── hosts/server/
-│   │   ├── default.nix          (hostname = vesperine, nix.gc, boot generation limit = 10)
+│   │   ├── default.nix          (hostname = wych, nix.gc, boot generation limit = 10)
 │   │   ├── hardware-ec2.nix     (amazon-image, amazon-init=false, /srv label mount, 2G swap)
 │   │   ├── users.nix            (pinned static UIDs/GIDs + Home Manager Dracula-Sakura admin shell)
 │   │   ├── firewall.nix         (declarative 6-port networking.nftables)
 │   │   ├── wireguard.nix        (wg0 10.8.0.1/24)
-│   │   ├── secrets.nix          (selfhost-secrets.service calling vesperine secrets → tmpfs /run/secrets)
+│   │   ├── secrets.nix          (selfhost-secrets.service calling wych secrets → tmpfs /run/secrets)
 │   │   ├── theme.nix            (Dracula-Sakura generator from linux-setup theme/palette.json)
 │   │   ├── backup.nix           (rustic nightly backup + weekly restic check)
-│   │   ├── digest.nix           (weekly vesperine digest timer + vesperine motd login banner)
+│   │   ├── digest.nix           (weekly wych digest timer + wych motd login banner)
 │   │   └── services/*.nix       (blocky, caddy, soft-serve, stalwart, ntfy, postgresql, ente, miniflux, atuin)
-│   ├── pkgs/                    (documented overrides: Stalwart 1.x, vesperine)
+│   ├── pkgs/                    (documented overrides: Stalwart 1.x, wych)
 │   └── lib/                     (shared tagged hostnames, unique port registry ports.nix, hardening preset, palette helpers)
-├── agent/                       ← Rust host crate `vesperine` (secrets, digest, motd; aarch64-musl, rustls-only)
+├── agent/                       ← Rust host crate `wych` (secrets, digest, motd; aarch64-musl, rustls-only)
 ├── cdk/
 │   ├── bin/app.ts
 │   ├── lib/
@@ -632,14 +632,14 @@ Levers: a 1-year Compute Savings Plan (~33% off compute) or downsizing to `t4g.s
 │   │   │   ├── dns-mail.ts      (public-only mail/ntfy A records, mail DNS, SES identity, MAIL FROM)
 │   │   │   ├── secrets.ts       (SSM parameter paths, IAM users for SES/fallbacks)
 │   │   │   ├── sso-device-access.ts (IAM Identity Center BedrockInvoke, DriveSync, ArchiveWrite)
-│   │   │   ├── monitoring.ts    (vesperine-* alarms, 3 Route 53 health checks, SNS, DLM)
+│   │   │   ├── monitoring.ts    (wych-* alarms, 3 Route 53 health checks, SNS, DLM)
 │   │   │   └── budgets.ts
 │   │   └── props.ts             (typed stack props)
 │   ├── cdk.json
 │   ├── package.json
 │   └── tsconfig.json
 ├── .github/workflows/
-│   ├── ci.yml                   (privacy, commits, Rust vesperine, CDK, markdown)
+│   ├── ci.yml                   (privacy, commits, Rust wych, CDK, markdown)
 │   ├── nix.yml                  (nix fmt/statix/deadnix/flake check + soft-serve hook test + ARM64 deploy)
 │   ├── ami.yml                  (manual-dispatch flake AMI build + VM Import + RegisterImage)
 │   └── flake-update.yml         (weekly scheduled flake.lock bump PR)
@@ -672,9 +672,9 @@ Levers: a 1-year Compute Savings Plan (~33% off compute) or downsizing to `t4g.s
 
 ### Deliverables
 
-1. CDK project (`cdk/`): VPC, 6-port SG, EIP, 5 primary + 2 replica S3 buckets, Nix binary cache bucket, GitHub OIDC deploy & AMI roles, `Selfhost-Switch` SSM document, public-only Route 53/SES, 3 Route 53 health checks, IAM Identity Center permission sets, `vesperine-*` alarms, and budgets.
-2. NixOS flake (`flake.nix`, `nix/`) & Rust binary (`agent/` -> `vesperine`): declarative `vesperine` EC2 host, custom ARM64 AMI, Dracula-Sakura theme from `vixygrey-linux-setup` `palette.json`, 9 native systemd-sandboxed services, `backup.nix`, `digest.nix`, and `motd`.
-3. CI workflows (`.github/workflows/`): Nix lint/check/hook-test/build/sign/pull-deploy, manual AMI builder, weekly `flake.lock` updates, Rust `vesperine` checks, privacy/secret scanning, and CDK tests.
+1. CDK project (`cdk/`): VPC, 6-port SG, EIP, 5 primary + 2 replica S3 buckets, Nix binary cache bucket, GitHub OIDC deploy & AMI roles, `Selfhost-Switch` SSM document, public-only Route 53/SES, 3 Route 53 health checks, IAM Identity Center permission sets, `wych-*` alarms, and budgets.
+2. NixOS flake (`flake.nix`, `nix/`) & Rust binary (`agent/` -> `wych`): declarative `wych` EC2 host, custom ARM64 AMI, Dracula-Sakura theme from `vixygrey-linux-setup` `palette.json`, 9 native systemd-sandboxed services, `backup.nix`, `digest.nix`, and `motd`.
+3. CI workflows (`.github/workflows/`): Nix lint/check/hook-test/build/sign/pull-deploy, manual AMI builder, weekly `flake.lock` updates, Rust `wych` checks, privacy/secret scanning, and CDK tests.
 4. Runbooks and `scripts/verify.sh` covering the success criteria in §1.4.
 
 ---
@@ -691,13 +691,13 @@ Levers: a 1-year Compute Savings Plan (~33% off compute) or downsizing to `t4g.s
 
 ```
 1. scripts/gen-wireguard.sh            # server + peer keys into .secrets/
-2. scripts/seed-secrets.sh             # writes /vesper-cloud/* SecureStrings
+2. scripts/seed-secrets.sh             # writes /wychhollow/* SecureStrings
 3. Trigger .github/workflows/ami.yml   # builds private ARM64 NixOS AMI from flake → record amiId in cdk/config.json
 4. cd cdk && npx cdk deploy --all      # VPC, SG, EIP, buckets, nix-cache, OIDC roles, Selfhost-Switch, DNS, alarms, EC2
 5. On boot:
      custom NixOS AMI boots with virtualisation.amazon-init.enable = false
      /srv EBS volume formatted once (label srv) if empty and mounted at /srv
-     selfhost-secrets.service fetches /vesper-cloud/* → tmpfs /run/secrets (0400)
+     selfhost-secrets.service fetches /wychhollow/* → tmpfs /run/secrets (0400)
      wg0, native 6-port nftables, sshd (10.8.0.1:2222), soft-serve (10.8.0.1:22), Blocky, Caddy (wildcard DNS-01), and all 9 services start
 6. Manual: one-time rustic/restic init, verify AWS AI Cost Budget, SES production access request,
            Anthropic model access in Bedrock, EIP rDNS request (optional)
@@ -708,7 +708,7 @@ Levers: a 1-year Compute Savings Plan (~33% off compute) or downsizing to `t4g.s
 
 ### 17.3 Host configuration change
 
-Edit under `nix/` or `agent/`, open a PR (`nix flake check`, `statix`, `deadnix`, `nix fmt`, `soft-serve` hook test, and Cargo checks run in CI), and merge to `main`. `.github/workflows/nix.yml` builds the ARM64 closure, signs and pushes it to `<bucket-prefix>-nix-cache`, updates `/vesper-cloud/deploy/system-path`, and triggers `Selfhost-Switch` via SSM Run Command. No `cdk deploy` and no instance replacement.
+Edit under `nix/` or `agent/`, open a PR (`nix flake check`, `statix`, `deadnix`, `nix fmt`, `soft-serve` hook test, and Cargo checks run in CI), and merge to `main`. `.github/workflows/nix.yml` builds the ARM64 closure, signs and pushes it to `<bucket-prefix>-nix-cache`, updates `/wychhollow/deploy/system-path`, and triggers `Selfhost-Switch` via SSM Run Command. No `cdk deploy` and no instance replacement.
 
 ### 17.4 Verification checklist
 
@@ -719,7 +719,7 @@ Edit under `nix/` or `agent/`, open a PR (`nix flake check`, `statix`, `deadnix`
 - [ ] Inbound mail arrives; IMAP/JMAP/CalDAV (incl. VTODO tasks)/CardDAV work
 - [ ] Desktop `rclone bisync --resync` syncs `drive-crypt:docs` cleanly (and replicates to `us-east-2`), and a `DEEP_ARCHIVE` upload + `rclone backend restore` round-trip succeeds on `archive-crypt:`
 - [ ] Ente mobile & desktop uploads succeed over VPN against `photos-api.`; replicate to `us-east-2`
-- [ ] UnifiedPush via ntfy works; `agents` write-only token and weekly `vesperine digest` deliver cleanly
+- [ ] UnifiedPush via ntfy works; `agents` write-only token and weekly `wych digest` deliver cleanly
 - [ ] A `rustic` backup succeeds; heartbeat metric is present; `restic snapshots` and `restic check` pass
 - [ ] `systemd-analyze security` reports `<= 4.0` across all native services; Route 53 health checks report `Healthy`
 - [ ] The go-live & quarterly restore drills complete inside the 2-hour RTO (alternating `rustic` / `restic`)
@@ -728,7 +728,7 @@ Edit under `nix/` or `agent/`, open a PR (`nix flake check`, `statix`, `deadnix`
 
 ## 18. Decisions
 
-Core D-list decisions settled 2026-12-10 (`ADR-0001` to `ADR-0014`, with `D7` and `D14` later superseded by `ADR-0021`). Post-D-list architecture records (`ADR-0015` to `ADR-0021`) cover the Git-synced secret manager, split-horizon DNS, Renovate digest pinning, Rust tooling, direct-to-S3 `rclone crypt` storage, the flake-defined NixOS host, and VPN-only service consolidation + Dracula-Sakura (`vesperine`) theme in [`specs/adr/`](./specs/adr/README.md).
+Core D-list decisions settled 2026-12-10 (`ADR-0001` to `ADR-0014`, with `D7` and `D14` later superseded by `ADR-0021`). Post-D-list architecture records (`ADR-0015` to `ADR-0021`) cover the Git-synced secret manager, split-horizon DNS, Renovate digest pinning, Rust tooling, direct-to-S3 `rclone crypt` storage, the flake-defined NixOS host, and VPN-only service consolidation + Dracula-Sakura (`wych`) theme in [`specs/adr/`](./specs/adr/README.md).
 | # | Decision | Outcome | Notes |
 |---|---|---|---|
 | D1 | Desktop tunnel mode | **Split tunnel** + a full-tunnel profile for untrusted Wi-Fi | Admin access works either way through split DNS. EC2 egress is a data-center IP that strict sites still challenge; see the home exit node in §18.1 |
@@ -751,7 +751,7 @@ Core D-list decisions settled 2026-12-10 (`ADR-0001` to `ADR-0014`, with `D7` an
 |---|---|---|
 | **Home exit node** (from D1) | A residential egress IP when away from home, so strict sites stop challenging VPN traffic | An always-on box at home (Pi or router) joins WireGuard as a peer. EC2 stays the hub for services; internet-bound traffic from roaming devices is routed out through the home peer. Limited by home upload speed; gives no anonymity |
 | MTA-STS / TLS-RPT | Enforced TLS for inbound mail | DNS records + policy file served by Stalwart |
-| External CI runner | CI | Separate host (not `vesperine`) |
+| External CI runner | CI | Separate host (not `wych`) |
 | IPv6 dual-stack | IPv6 reachability | Revisit D6 |
 
 ---

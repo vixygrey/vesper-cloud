@@ -6,7 +6,7 @@
   ...
 }:
 let
-  inherit (config.vesperine.site) domain;
+  inherit (config.wych.site) domain;
   vpnIp = "10.8.0.1";
 in
 {

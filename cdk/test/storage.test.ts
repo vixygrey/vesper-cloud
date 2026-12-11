@@ -8,11 +8,11 @@ import { createTestApp } from './test-helpers';
 function synthStacks() {
   const app = createTestApp();
   const config = loadConfig('config.example.json');
-  const replicaStack = new ReplicaStack(app, 'VesperCloudReplicaStack', {
+  const replicaStack = new ReplicaStack(app, 'WychHollowReplicaStack', {
     env: { account: config.accountId, region: config.replicaRegion },
     config,
   });
-  const mainStack = new SelfhostStack(app, 'VesperCloudStack', {
+  const mainStack = new SelfhostStack(app, 'WychHollowStack', {
     env: { account: config.accountId, region: config.awsRegion },
     config,
   });
@@ -227,7 +227,7 @@ describe('ReplicaStack and StorageConstruct', () => {
 
   test('creates an S3 service replication role covering photos and drive that cannot replicate deletes', () => {
     mainTemplate.hasResourceProperties('AWS::IAM::Role', {
-      RoleName: 'vesper-cloud-crr-role',
+      RoleName: 'wychhollow-crr-role',
       AssumeRolePolicyDocument: {
         Statement: [
           Match.objectLike({

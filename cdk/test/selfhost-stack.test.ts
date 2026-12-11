@@ -16,11 +16,11 @@ function synthFullApp(overrides: Partial<SelfhostConfig> = {}) {
   const base = loadConfig('config.example.json');
   const config: SelfhostConfig = { ...base, ...overrides };
 
-  const replicaStack = new ReplicaStack(app, 'VesperCloudReplicaStack', {
+  const replicaStack = new ReplicaStack(app, 'WychHollowReplicaStack', {
     env: { account: config.accountId, region: config.replicaRegion },
     config,
   });
-  const mainStack = new SelfhostStack(app, 'VesperCloudStack', {
+  const mainStack = new SelfhostStack(app, 'WychHollowStack', {
     env: { account: config.accountId, region: config.awsRegion },
     config,
   });
@@ -48,7 +48,7 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
 
     // 1. System status check alarm with EC2 recover action + SNS
     mainTemplate.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'vesperine-status-check-system',
+      AlarmName: 'wych-status-check-system',
       MetricName: 'StatusCheckFailed_System',
       Namespace: 'AWS/EC2',
       Period: 60,
@@ -67,7 +67,7 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
 
     // 2. Instance status check alarm
     mainTemplate.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'vesperine-status-check-instance',
+      AlarmName: 'wych-status-check-instance',
       MetricName: 'StatusCheckFailed_Instance',
       Namespace: 'AWS/EC2',
       Period: 60,
@@ -77,7 +77,7 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
 
     // 3. CPU surplus credit alarm (ADR-0005)
     mainTemplate.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'vesperine-cpu-surplus-credits',
+      AlarmName: 'wych-cpu-surplus-credits',
       MetricName: 'CPUSurplusCreditsCharged',
       Namespace: 'AWS/EC2',
       Period: 300,
@@ -87,8 +87,8 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
 
     // 4. Backup heartbeat alarm (1h period <= 86400s cap, 26 consecutive breaching periods)
     mainTemplate.hasResourceProperties('AWS::CloudWatch::Alarm', {
-      AlarmName: 'vesperine-backup-heartbeat',
-      Namespace: 'VesperCloud',
+      AlarmName: 'wych-backup-heartbeat',
+      Namespace: 'WychHollow',
       MetricName: 'BackupSuccess',
       Period: 3600,
       EvaluationPeriods: 26,
@@ -123,7 +123,7 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
     // Total monthly cost budget
     mainTemplate.hasResourceProperties('AWS::Budgets::Budget', {
       Budget: Match.objectLike({
-        BudgetName: 'vesper-cloud-monthly-total-cost',
+        BudgetName: 'wychhollow-monthly-total-cost',
         BudgetType: 'COST',
         TimeUnit: 'MONTHLY',
         BudgetLimit: { Amount: 50, Unit: 'USD' },
@@ -141,7 +141,7 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
     // Internet egress usage budget using UsageTypeGroup (not unprefixed DataTransfer-Out-Bytes)
     mainTemplate.hasResourceProperties('AWS::Budgets::Budget', {
       Budget: Match.objectLike({
-        BudgetName: 'vesper-cloud-monthly-egress-gb',
+        BudgetName: 'wychhollow-monthly-egress-gb',
         BudgetType: 'USAGE',
         BudgetLimit: { Amount: 100, Unit: 'GB' },
         CostFilters: {
@@ -164,7 +164,7 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
     // AWS Marketplace budget capturing Anthropic Claude Bedrock billing
     mainTemplate.hasResourceProperties('AWS::Budgets::Budget', {
       Budget: Match.objectLike({
-        BudgetName: 'vesper-cloud-monthly-bedrock-marketplace-cost',
+        BudgetName: 'wychhollow-monthly-bedrock-marketplace-cost',
         BudgetType: 'COST',
         BudgetLimit: { Amount: 50, Unit: 'USD' },
         CostFilters: {
@@ -176,7 +176,7 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
     // Native Amazon Bedrock budget
     mainTemplate.hasResourceProperties('AWS::Budgets::Budget', {
       Budget: Match.objectLike({
-        BudgetName: 'vesper-cloud-monthly-bedrock-native-cost',
+        BudgetName: 'wychhollow-monthly-bedrock-native-cost',
         BudgetType: 'COST',
         BudgetLimit: { Amount: 50, Unit: 'USD' },
         CostFilters: {

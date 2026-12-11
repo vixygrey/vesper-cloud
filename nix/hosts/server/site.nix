@@ -2,11 +2,11 @@
 {
   # Non-secret site parameters (defaulting strictly to RFC 2606 / placeholder values in this public repo).
   # Production overrides are supplied locally/via private deployment input without committing real domains.
-  options.vesperine.site = {
+  options.wych.site = {
     domain = lib.mkOption {
       type = lib.types.str;
       default = "example.com";
-      description = "Apex domain served by vesperine (placeholder in public Git; override at deploy time).";
+      description = "Apex domain served by wych (placeholder in public Git; override at deploy time).";
     };
 
     bucketPrefix = lib.mkOption {
@@ -18,7 +18,7 @@
     awsRegion = lib.mkOption {
       type = lib.types.str;
       default = "us-west-2";
-      description = "Primary AWS region hosting vesperine and server S3 buckets.";
+      description = "Primary AWS region hosting wych and server S3 buckets.";
     };
 
     sesRegion = lib.mkOption {

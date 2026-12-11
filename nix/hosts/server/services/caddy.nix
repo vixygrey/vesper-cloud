@@ -5,8 +5,8 @@
   ...
 }:
 let
-  inherit (config.vesperine.site) domain awsRegion alertEmail;
-  errorPagesDir = config.vesperine.theme.errorPagesDir;
+  inherit (config.wych.site) domain awsRegion alertEmail;
+  errorPagesDir = config.wych.theme.errorPagesDir;
 
   vpnGateSnippet = ''
     @offvpn not remote_ip 10.8.0.0/24

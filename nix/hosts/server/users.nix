@@ -56,21 +56,21 @@ in
     # so no personal public keys or device identifiers are committed to this public repo.
     allowNoPasswordLogin = true;
     groups = {
-      vesperine.gid = 1000;
+      wych.gid = 1000;
     }
     // lib.mapAttrs (_name: spec: { gid = spec.uid; }) pinnedServiceUsers;
 
     users = {
-      vesperine = {
+      wych = {
         isNormalUser = true;
         uid = 1000;
-        group = "vesperine";
+        group = "wych";
         extraGroups = [
           "wheel"
           "systemd-journal"
         ];
-        home = "/home/vesperine";
-        description = "vesperine host administrator";
+        home = "/home/wych";
+        description = "wych host administrator";
       };
     }
     // lib.mapAttrs (name: spec: {
@@ -103,7 +103,7 @@ in
       PermitRootLogin = lib.mkForce "no";
       PasswordAuthentication = false;
       KbdInteractiveAuthentication = false;
-      AllowUsers = [ "vesperine" ];
+      AllowUsers = [ "wych" ];
       X11Forwarding = false;
       AllowTcpForwarding = false;
     };
@@ -124,7 +124,7 @@ in
   home-manager = {
     useGlobalPkgs = true;
     useUserPackages = true;
-    users.vesperine = {
+    users.wych = {
       home.stateVersion = "26.11";
 
       programs = {

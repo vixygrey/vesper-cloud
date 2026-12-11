@@ -58,7 +58,7 @@ export class NetworkingConstruct extends Construct {
     this.securityGroup = new ec2.SecurityGroup(this, 'PublicEdgeSecurityGroup', {
       vpc: this.vpc,
       securityGroupName: `${PROJECT_NAME}-edge-sg`,
-      description: 'Public edge security group for vesperine (IPv4 only, 6 allowed ports)',
+      description: 'Public edge security group for wych (IPv4 only, 6 allowed ports)',
       allowAllOutbound: true,
       allowAllIpv6Outbound: false,
     });

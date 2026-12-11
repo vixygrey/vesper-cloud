@@ -34,14 +34,14 @@ rclone version
 Configure `~/.aws/config` with the `DriveSync` permission set (zero long-lived keys):
 
 ```ini
-[profile vesper-drive]
-sso_session = vesper-sso
+[profile wychhollow-drive]
+sso_session = wychhollow-sso
 sso_account_id = 123456789012
 sso_role_name = DriveSync
 region = us-west-2
 output = json
 
-[sso-session vesper-sso]
+[sso-session wychhollow-sso]
 sso_start_url = https://d-0000000000.awsapps.com/start
 sso_region = us-west-2
 sso_registration_scopes = sso:account:access
@@ -50,16 +50,16 @@ sso_registration_scopes = sso:account:access
 Authenticate when starting a session:
 
 ```bash
-aws sso login --profile vesper-drive --use-device-code
+aws sso login --profile wychhollow-drive --use-device-code
 ```
 
-### Documented Fallback Exception: `vesper-cloud-phone-drive` IAM User
+### Documented Fallback Exception: `wychhollow-phone-drive` IAM User
 
 If IAM Identity Center re-authentication in Termux proves unworkable for day-to-day mobile access, `ADR-0019` permits enabling `createPhoneDriveIamUser: true` in `cdk/config.json`:
 
-1. CDK creates IAM user `vesper-cloud-phone-drive` with the exact `DriveSync` Allow and Deny policy on `<bucket-prefix>-drive` only (zero archive or replica access).
-2. Create an access key outside CloudFormation (`aws iam create-access-key --user-name vesper-cloud-phone-drive`) and store it in the phone's entry inside your Git-synced secret manager (never commit it to Git or SSM).
-3. Configure `~/.aws/credentials` (mode `0600`) under `[vesper-drive]`.
+1. CDK creates IAM user `wychhollow-phone-drive` with the exact `DriveSync` Allow and Deny policy on `<bucket-prefix>-drive` only (zero archive or replica access).
+2. Create an access key outside CloudFormation (`aws iam create-access-key --user-name wychhollow-phone-drive`) and store it in the phone's entry inside your Git-synced secret manager (never commit it to Git or SSM).
+3. Configure `~/.aws/credentials` (mode `0600`) under `[wychhollow-drive]`.
 4. **Rotate this key every 90 days** and immediately revoke it if the phone is lost or compromised.
 
 ---
@@ -76,7 +76,7 @@ cat > ~/.config/rclone/rclone.conf <<'EOF'
 type = s3
 provider = AWS
 env_auth = true
-profile = vesper-drive
+profile = wychhollow-drive
 region = us-west-2
 server_side_encryption = AES256
 no_check_bucket = true
@@ -119,7 +119,7 @@ rclone copy ~/storage/downloads/scan.pdf drive-crypt:docs/inbox/
 If an environment needs explicit credential export from an SSO profile:
 
 ```bash
-eval "$(aws configure export-credentials --profile vesper-drive --format env)"
+eval "$(aws configure export-credentials --profile wychhollow-drive --format env)"
 rclone ls drive-crypt:docs
 ```
 
@@ -128,5 +128,5 @@ rclone ls drive-crypt:docs
 ## 5. Lost or Compromised Phone Response
 
 1. **SSO mode:** Revoke active IAM Identity Center sessions for your user in AWS IAM Identity Center.
-2. **Fallback IAM user mode:** Immediately disable and delete the access key on `vesper-cloud-phone-drive` (`aws iam delete-access-key`).
+2. **Fallback IAM user mode:** Immediately disable and delete the access key on `wychhollow-phone-drive` (`aws iam delete-access-key`).
 3. **Host access:** Revoke the phone's WireGuard peer, `soft-serve` device user, and Atuin session (see also [crypt-key-escrow.md](../../docs/runbooks/crypt-key-escrow.md) if `drive-crypt` key rotation is required).

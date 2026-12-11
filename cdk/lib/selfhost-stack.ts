@@ -74,11 +74,11 @@ export class SelfhostStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'ElasticIpAddress', {
       value: this.networking.eip.ref,
-      description: 'Retained Elastic IP address for vesper-cloud',
+      description: 'Retained Elastic IP address for wychhollow',
     });
     new cdk.CfnOutput(this, 'InstanceId', {
       value: this.compute.instance.ref,
-      description: 'EC2 instance ID for vesper-cloud',
+      description: 'EC2 instance ID for wychhollow',
     });
     new cdk.CfnOutput(this, 'SrvDataVolumeId', {
       value: this.compute.dataVolume.volumeId,

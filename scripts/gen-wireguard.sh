@@ -70,7 +70,7 @@ chmod 700 "${REPO_ROOT}/.secrets" "${WG_DIR}" "${CLIENTS_DIR}"
 if [[ -z "${ENDPOINT}" ]] && command -v aws >/dev/null 2>&1; then
   ENDPOINT="$(aws cloudformation describe-stacks \
     --region "${AWS_REGION}" \
-    --stack-name VesperCloudStack \
+    --stack-name WychHollowStack \
     --query "Stacks[0].Outputs[?OutputKey=='ElasticIpAddress'].OutputValue | [0]" \
     --output text 2>/dev/null || true)"
   if [[ "${ENDPOINT}" == "None" ]]; then
@@ -80,7 +80,7 @@ fi
 
 if [[ -z "${ENDPOINT}" ]]; then
   ENDPOINT="<ELASTIC_IP>"
-  echo "Note: VesperCloudStack is not deployed yet; using placeholder '${ENDPOINT}' in client profiles."
+  echo "Note: WychHollowStack is not deployed yet; using placeholder '${ENDPOINT}' in client profiles."
   echo "Re-run with --endpoint <EIP> after 'cdk deploy' to refresh client profiles without rotating keys."
 fi
 
@@ -111,13 +111,13 @@ write_client_profile() {
   local server_pub="$7"
 
   {
-    echo "# vesperine-${peer_label} WireGuard profile"
+    echo "# wych-${peer_label} WireGuard profile"
     echo "[Interface]"
     echo "PrivateKey = ${peer_priv}"
     echo "Address = ${peer_addr}"
     echo "DNS = 10.8.0.1"
     echo ""
-    echo "# vesperine VPN gateway"
+    echo "# wych VPN gateway"
     echo "[Peer]"
     echo "PublicKey = ${server_pub}"
     echo "Endpoint = ${ENDPOINT}:51820"

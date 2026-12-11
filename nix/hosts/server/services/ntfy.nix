@@ -5,7 +5,7 @@
   ...
 }:
 let
-  inherit (config.vesperine.site) domain;
+  inherit (config.wych.site) domain;
 in
 {
   # Non-secret ntfy settings only. Zero tokens or password hashes enter /nix/store (NFR-SEC-008, H2).
