@@ -1,0 +1,46 @@
+# User-level systemd service for scheduled two-way document sync (ADR-0019, SDS §4.11)
+# Install to: ~/.config/systemd/user/rclone-bisync.service
+# Pair with:  ~/.config/systemd/user/rclone-bisync.timer
+#
+# Prerequisites:
+#   1. Complete the one-time initial `--resync` in docs/runbooks/rclone-sync.md
+#      (including creating the RCLONE_TEST sentinel file on both sides).
+#   2. Place your revocable write-only `desktop` ntfy token in:
+#      ~/.config/vixygrey-server/ntfy-desktop-token (mode 0600, single line, no trailing spaces).
+#   3. Replace example.com below with your actual domain before enabling.
+#   4. Enable with: systemctl --user daemon-reload && systemctl --user enable --now rclone-bisync.timer
+#
+# On-demand media streaming (NOT synced by bisync):
+#   rclone mount drive-crypt:media %h/Media --vfs-cache-mode full --vfs-cache-max-size 4G
+
+[Unit]
+Description=rclone crypt bisync for Documents (drive-crypt:docs)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=NTFY_ALERTS_URL=https://ntfy.example.com/alerts
+Environment=NTFY_TOKEN_FILE=%h/.config/vixygrey-server/ntfy-desktop-token
+ExecStart=/usr/bin/rclone bisync %h/Documents drive-crypt:docs \
+  --check-access \
+  --max-delete 10 \
+  --resilient \
+  --recover \
+  --conflict-resolve none \
+  --conflict-loser num \
+  --verbose
+# Alert ntfy /alerts on non-zero exit using the revocable write-only desktop token.
+# Covers both sync failures and expired AWS SSO sessions (which surface as non-zero exits).
+ExecStopPost=/bin/sh -c 'if [ "$SERVICE_RESULT" != "success" ] && [ -r "$NTFY_TOKEN_FILE" ]; then \
+  TOKEN="$(tr -d "\\r\\n" < "$NTFY_TOKEN_FILE")"; \
+  curl -fsS --max-time 15 \
+    -H "Authorization: Bearer $TOKEN" \
+    -H "Title: Desktop rclone bisync failed" \
+    -H "Priority: high" \
+    -H "Tags: bat" \
+    -d "rclone-bisync.service exited with result=$SERVICE_RESULT status=$EXIT_STATUS. Check: journalctl --user -u rclone-bisync.service -n 50 (if AWS SSO expired, run: aws sso login --profile vixygrey-drive)." \
+    "$NTFY_ALERTS_URL" >/dev/null 2>&1 || true; \
+fi'
+Nice=10
+IOSchedulingClass=idle

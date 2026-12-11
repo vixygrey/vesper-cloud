@@ -1,0 +1,16 @@
+# User-level systemd timer running rclone-bisync.service every 10 minutes (ADR-0019, SDS §4.11)
+# Install to: ~/.config/systemd/user/rclone-bisync.timer
+# Enable with: systemctl --user daemon-reload && systemctl --user enable --now rclone-bisync.timer
+
+[Unit]
+Description=Run desktop rclone crypt bisync every 10 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=10min
+RandomizedDelaySec=30s
+Persistent=true
+Unit=rclone-bisync.service
+
+[Install]
+WantedBy=timers.target

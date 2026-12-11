@@ -278,7 +278,7 @@ flowchart LR
     - Add optional `createPhoneDriveIamUser` flag (`default: false`) provisioning `vixygrey-server-phone-drive` scoped strictly to `DriveSync` as the documented mobile fallback exception.
   - **Verification:** CDK Jest assertions verify exact Allow/Deny statements on `DriveSync`, `ArchiveWrite`, and optional `phone-drive`, and zero access to replica buckets.
 
-- [ ] **T3.5.3: Author `rclone crypt` Client Templates, Desktop `bisync` Timer, and Escrow / Archive Restore Runbooks** (`#59`)
+- [x] **T3.5.3: Author `rclone crypt` Client Templates, Desktop `bisync` Timer, and Escrow / Archive Restore Runbooks** (`#59`)
   - **Files:** `clients/desktop/rclone.conf.example`, `clients/desktop/rclone-bisync.{service,timer}.example`, `clients/mobile/termux-rclone.md`, `docs/runbooks/{crypt-key-escrow,rclone-sync,archive-restore}.md`
   - **Traces:** `FR-CLIENT-001`, `NFR-SEC-006`; SDS §4.11; ADR-0013, ADR-0019, ADR-0021
   - **Work:**
