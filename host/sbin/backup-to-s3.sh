@@ -85,7 +85,7 @@ fi
 if systemctl is-active --quiet stalwart.service; then
   mkdir -p "${DUMP_DIR}/stalwart"
   rm -rf "${DUMP_DIR}/stalwart/"*
-  podman exec stalwart stalwart-cli --url "https://mail.${DOMAIN_NAME}" \
+  podman exec stalwart stalwart-cli --url "http://127.0.0.1:8080" \
     --api-key "${STALWART_API_KEY}" \
     create Task/StoreMaintenance \
     --field maintenanceType=backup \
