@@ -258,7 +258,7 @@ flowchart LR
 
 ## Phase 3.5: CDK Alignment, `rclone crypt`, `yozakura` Binary, and Native NixOS Services Cutover (`ADR-0019`, `ADR-0020`, `ADR-0021`)
 
-- [ ] **T3.5.1: Align CDK Stacks for 6-Port Public Edge, Public-Only DNS, Route 53 Health Checks, Drive/Archive Buckets, and Digest IAM (`ADR-0019`, `ADR-0021`)** (`#57`)
+- [x] **T3.5.1: Align CDK Stacks for 6-Port Public Edge, Public-Only DNS, Route 53 Health Checks, Drive/Archive Buckets, and Digest IAM (`ADR-0019`, `ADR-0021`)** (`#57`)
   - **Files:** `cdk/bin/app.ts`, `cdk/lib/props.ts`, `cdk/config.example.json`, `cdk/lib/replica-stack.ts`, `cdk/lib/health-stack.ts`, `cdk/lib/constructs/{networking,storage,compute,secrets,dns-mail,monitoring}.ts`, `cdk/test/*.test.ts`
   - **Traces:** `FR-INFRA-001`, `FR-INFRA-003`, `FR-INFRA-004`, `FR-STORAGE-001..005`, `FR-NET-003`, `FR-OPS-001`, `FR-OPS-002`, `NFR-SEC-002`, `NFR-OPS-002`; SDS §2.1-§2.4, §2.7-§2.9; ADR-0012, ADR-0019, ADR-0021
   - **Work:**
