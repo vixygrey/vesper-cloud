@@ -269,7 +269,7 @@ export function validateConfig(raw: unknown): SelfhostConfig {
 
   const createEnteS3IamUser = optionalBoolean(obj, 'createEnteS3IamUser', false);
   const createStalwartIamUsers = optionalBoolean(obj, 'createStalwartIamUsers', false);
-  const enableMailDnsRecords = optionalBoolean(obj, 'enableMailDnsRecords', false);
+  const enableMailDnsRecords = optionalBoolean(obj, 'enableMailDnsRecords', true);
 
   const dmarcRaw = obj.dmarcPolicy === undefined ? 'none' : obj.dmarcPolicy;
   if (

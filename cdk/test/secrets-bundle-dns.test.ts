@@ -156,10 +156,31 @@ describe('SecretsConstruct, ConfigBundleConstruct, and DnsMailConstruct', () => 
     template.resourceCountIs('AWS::SES::EmailIdentity', 1);
     template.hasResourceProperties('AWS::SES::EmailIdentity', {
       EmailIdentity: 'example.com',
+      DkimSigningAttributes: {
+        NextSigningKeyLength: 'RSA_2048_BIT',
+      },
       MailFromAttributes: {
         BehaviorOnMxFailure: 'USE_DEFAULT_VALUE',
         MailFromDomain: 'bounce.example.com',
       },
+    });
+
+    // 3 Easy DKIM CNAME records + bounce.example.com MX and SPF TXT
+    const cnameRecords = template.findResources('AWS::Route53::RecordSet', {
+      Properties: { Type: 'CNAME' },
+    });
+    expect(Object.keys(cnameRecords)).toHaveLength(3);
+
+    template.hasResourceProperties('AWS::Route53::RecordSet', {
+      Name: 'bounce.example.com.',
+      Type: 'MX',
+      ResourceRecords: ['10 feedback-smtp.us-west-2.amazonses.com'],
+    });
+
+    template.hasResourceProperties('AWS::Route53::RecordSet', {
+      Name: 'bounce.example.com.',
+      Type: 'TXT',
+      ResourceRecords: ['"v=spf1 include:amazonses.com ~all"'],
     });
 
     template.hasResourceProperties('AWS::Route53::RecordSet', {

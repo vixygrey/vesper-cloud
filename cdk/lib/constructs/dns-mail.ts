@@ -76,9 +76,10 @@ export class DnsMailConstruct extends Construct {
         });
       }
 
-      // Auto-publishes 3 Easy DKIM CNAME records plus bounce.<domain> MX and SPF TXT records.
+      // Auto-publishes 3 RSA-2048 Easy DKIM CNAME records plus bounce.<domain> MX and SPF TXT records.
       this.emailIdentity = new ses.EmailIdentity(this, 'SesEmailIdentity', {
         identity: ses.Identity.publicHostedZone(this.hostedZone),
+        dkimIdentity: ses.DkimIdentity.easyDkim(ses.EasyDkimSigningKeyLength.RSA_2048_BIT),
         mailFromDomain: `bounce.${config.domainName}`,
         mailFromBehaviorOnMxFailure: ses.MailFromBehaviorOnMxFailure.USE_DEFAULT_VALUE,
       });
