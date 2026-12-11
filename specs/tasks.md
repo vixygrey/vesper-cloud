@@ -237,7 +237,7 @@ flowchart LR
 
 ## Phase 3: SFTPGo Cloud Drive, FreshRSS, Linkding, and Syncthing 2.x
 
-- [ ] **T3.1: Implement SFTPGo Quadlet and S3 Instance-Profile Configuration** (`#16`)
+- [x] **T3.1: Implement SFTPGo Quadlet and S3 Instance-Profile Configuration** (`#16`)
   - **Files:** `host/quadlets/sftpgo.container`, `host/config/sftpgo/sftpgo.json.tmpl`
   - **Traces:** `FR-SVC-003`, `NFR-SEC-003`; SDS §4.7; ADR-0017
   - **Work:**
