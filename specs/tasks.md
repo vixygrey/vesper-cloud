@@ -152,7 +152,7 @@ flowchart LR
     - Define `caddy.container` (`docker.io/library/caddy:2.11.9-alpine@sha256:...`, TCP `:80` and `:443` only, access logs disabled) and `Caddyfile.tmpl` with VPN-gated admin paths.
   - **Verification:** CI `caddy validate` and `/usr/libexec/podman/quadlet -dryrun`.
 
-- [ ] **T1.10: Implement Forgejo Rootless LTS, ntfy 2.x Declarative Auth, and Phase-1 Forgejo Restic Backup** (`#13`)
+- [x] **T1.10: Implement Forgejo Rootless LTS, ntfy 2.x Declarative Auth, and Phase-1 Forgejo Restic Backup** (`#13`)
   - **Files:** `host/quadlets/forgejo.container`, `host/config/forgejo/app.ini.tmpl`, `host/quadlets/ntfy.container`, `host/config/ntfy/server.yml.tmpl`, `host/sbin/backup-to-s3.sh`, `host/config/restic/excludes`, `host/systemd/restic-backup.service`, `host/systemd/restic-backup.timer`
   - **Traces:** `FR-SVC-001`, `FR-SVC-005`, `NFR-SEC-003`, `NFR-BKP-001`; SDS §4.4, §4.5, §5.1; ADR-0007, ADR-0014, ADR-0015, ADR-0017
   - **Work:**
