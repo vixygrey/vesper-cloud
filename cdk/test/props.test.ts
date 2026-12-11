@@ -27,7 +27,7 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.serviceHostnames).toContain('autoconfig');
     expect(cfg.vpnPeers).toHaveLength(3);
     expect(cfg.dmarcPolicy).toBe('none');
-    expect(cfg.enableMailDnsRecords).toBe(false);
+    expect(cfg.enableMailDnsRecords).toBe(true);
     expect(cfg.createEnteS3IamUser).toBe(false);
     expect(cfg.createStalwartIamUsers).toBe(false);
     expect(cfg.ssoInstanceArn).toBeUndefined();
@@ -73,7 +73,7 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.createEnteS3IamUser).toBe(false);
     expect(cfg.createStalwartIamUsers).toBe(false);
     expect(cfg.dmarcPolicy).toBe('none');
-    expect(cfg.enableMailDnsRecords).toBe(false);
+    expect(cfg.enableMailDnsRecords).toBe(true);
   });
 
   test('rejects missing or malformed config files', () => {

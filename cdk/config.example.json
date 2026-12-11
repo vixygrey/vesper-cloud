@@ -45,5 +45,5 @@
   "createEnteS3IamUser": false,
   "createStalwartIamUsers": false,
   "dmarcPolicy": "none",
-  "enableMailDnsRecords": false
+  "enableMailDnsRecords": true
 }

@@ -206,4 +206,51 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
     expect(mainStack.region).toBe('us-west-2');
     expect(replicaStack.region).toBe('us-east-2');
   });
+
+  test('Phase 2 default config synthesizes mail DNS records (MX, SPF, DMARC p=none, 4 SRV, 3 Easy DKIM CNAMEs, bounce MAIL FROM) and SES EmailIdentity', () => {
+    const { mainTemplate } = synthFullApp();
+
+    mainTemplate.resourceCountIs('AWS::SES::EmailIdentity', 1);
+    mainTemplate.hasResourceProperties('AWS::SES::EmailIdentity', {
+      EmailIdentity: 'example.com',
+      DkimSigningAttributes: { NextSigningKeyLength: 'RSA_2048_BIT' },
+      MailFromAttributes: { MailFromDomain: 'bounce.example.com' },
+    });
+
+    mainTemplate.hasResourceProperties('AWS::Route53::RecordSet', {
+      Name: 'example.com.',
+      Type: 'MX',
+      ResourceRecords: ['10 mail.example.com'],
+    });
+    mainTemplate.hasResourceProperties('AWS::Route53::RecordSet', {
+      Name: 'example.com.',
+      Type: 'TXT',
+      ResourceRecords: ['"v=spf1 include:amazonses.com -all"'],
+    });
+    mainTemplate.hasResourceProperties('AWS::Route53::RecordSet', {
+      Name: '_dmarc.example.com.',
+      Type: 'TXT',
+      ResourceRecords: ['"v=DMARC1; p=none; rua=mailto:dmarc@example.com; adkim=s; aspf=r"'],
+    });
+    mainTemplate.hasResourceProperties('AWS::Route53::RecordSet', {
+      Name: 'bounce.example.com.',
+      Type: 'MX',
+      ResourceRecords: ['10 feedback-smtp.us-west-2.amazonses.com'],
+    });
+    mainTemplate.hasResourceProperties('AWS::Route53::RecordSet', {
+      Name: 'bounce.example.com.',
+      Type: 'TXT',
+      ResourceRecords: ['"v=spf1 include:amazonses.com ~all"'],
+    });
+
+    const dkimCnames = mainTemplate.findResources('AWS::Route53::RecordSet', {
+      Properties: { Type: 'CNAME' },
+    });
+    expect(Object.keys(dkimCnames)).toHaveLength(3);
+
+    const srvRecords = mainTemplate.findResources('AWS::Route53::RecordSet', {
+      Properties: { Type: 'SRV' },
+    });
+    expect(Object.keys(srvRecords)).toHaveLength(4);
+  });
 });
