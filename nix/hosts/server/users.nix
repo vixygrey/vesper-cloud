@@ -56,21 +56,21 @@ in
     # so no personal public keys or device identifiers are committed to this public repo.
     allowNoPasswordLogin = true;
     groups = {
-      yozakura.gid = 1000;
+      vesperine.gid = 1000;
     }
     // lib.mapAttrs (_name: spec: { gid = spec.uid; }) pinnedServiceUsers;
 
     users = {
-      yozakura = {
+      vesperine = {
         isNormalUser = true;
         uid = 1000;
-        group = "yozakura";
+        group = "vesperine";
         extraGroups = [
           "wheel"
           "systemd-journal"
         ];
-        home = "/home/yozakura";
-        description = "yozakura host administrator";
+        home = "/home/vesperine";
+        description = "vesperine host administrator";
       };
     }
     // lib.mapAttrs (name: spec: {
@@ -103,7 +103,7 @@ in
       PermitRootLogin = lib.mkForce "no";
       PasswordAuthentication = false;
       KbdInteractiveAuthentication = false;
-      AllowUsers = [ "yozakura" ];
+      AllowUsers = [ "vesperine" ];
       X11Forwarding = false;
       AllowTcpForwarding = false;
     };
@@ -124,7 +124,7 @@ in
   home-manager = {
     useGlobalPkgs = true;
     useUserPackages = true;
-    users.yozakura = {
+    users.vesperine = {
       home.stateVersion = "26.11";
 
       programs = {

@@ -8,11 +8,11 @@ import { createTestApp } from './test-helpers';
 function synthStacks() {
   const app = createTestApp();
   const config = loadConfig('config.example.json');
-  const replicaStack = new ReplicaStack(app, 'VixygreyServerReplicaStack', {
+  const replicaStack = new ReplicaStack(app, 'VesperCloudReplicaStack', {
     env: { account: config.accountId, region: config.replicaRegion },
     config,
   });
-  const mainStack = new SelfhostStack(app, 'VixygreyServerStack', {
+  const mainStack = new SelfhostStack(app, 'VesperCloudStack', {
     env: { account: config.accountId, region: config.awsRegion },
     config,
   });
@@ -31,7 +31,7 @@ describe('ReplicaStack and StorageConstruct', () => {
     replicaTemplate.resourceCountIs('AWS::S3::Bucket', 2);
     replicaTemplate.resourceCountIs('AWS::S3::BucketPolicy', 2);
 
-    for (const bucketName of ['vg-000000-ente-photos-replica', 'vg-000000-drive-replica']) {
+    for (const bucketName of ['vc-000000-ente-photos-replica', 'vc-000000-drive-replica']) {
       replicaTemplate.hasResource('AWS::S3::Bucket', {
         DeletionPolicy: 'Retain',
         UpdateReplacePolicy: 'Retain',
@@ -83,9 +83,9 @@ describe('ReplicaStack and StorageConstruct', () => {
     mainTemplate.resourceCountIs('AWS::S3::BucketPolicy', 7);
 
     const serverBucketNames = [
-      'vg-000000-ente-photos',
-      'vg-000000-mail-blobs',
-      'vg-000000-ec2-backups',
+      'vc-000000-ente-photos',
+      'vc-000000-mail-blobs',
+      'vc-000000-ec2-backups',
     ];
 
     for (const bucketName of serverBucketNames) {
@@ -128,7 +128,7 @@ describe('ReplicaStack and StorageConstruct', () => {
 
     // Backups bucket must NOT transition objects to Glacier or other storage classes
     mainTemplate.hasResourceProperties('AWS::S3::Bucket', {
-      BucketName: 'vg-000000-ec2-backups',
+      BucketName: 'vc-000000-ec2-backups',
       LifecycleConfiguration: {
         Rules: [
           Match.objectLike({ Transitions: Match.absent() }),
@@ -140,7 +140,7 @@ describe('ReplicaStack and StorageConstruct', () => {
 
   test('configures ente-photos CRR without delete markers and zero web CORS', () => {
     mainTemplate.hasResourceProperties('AWS::S3::Bucket', {
-      BucketName: 'vg-000000-ente-photos',
+      BucketName: 'vc-000000-ente-photos',
       CorsConfiguration: Match.absent(),
       ReplicationConfiguration: {
         Rules: [
@@ -151,7 +151,7 @@ describe('ReplicaStack and StorageConstruct', () => {
             Filter: { Prefix: '' },
             DeleteMarkerReplication: { Status: 'Disabled' },
             Destination: {
-              Bucket: 'arn:aws:s3:::vg-000000-ente-photos-replica',
+              Bucket: 'arn:aws:s3:::vc-000000-ente-photos-replica',
             },
           },
         ],
@@ -164,7 +164,7 @@ describe('ReplicaStack and StorageConstruct', () => {
       DeletionPolicy: 'Retain',
       UpdateReplacePolicy: 'Retain',
       Properties: {
-        BucketName: 'vg-000000-drive',
+        BucketName: 'vc-000000-drive',
         CorsConfiguration: Match.absent(),
         VersioningConfiguration: { Status: 'Enabled' },
         LifecycleConfiguration: {
@@ -194,7 +194,7 @@ describe('ReplicaStack and StorageConstruct', () => {
               Filter: { Prefix: '' },
               DeleteMarkerReplication: { Status: 'Disabled' },
               Destination: {
-                Bucket: 'arn:aws:s3:::vg-000000-drive-replica',
+                Bucket: 'arn:aws:s3:::vc-000000-drive-replica',
                 StorageClass: 'INTELLIGENT_TIERING',
               },
             },
@@ -209,7 +209,7 @@ describe('ReplicaStack and StorageConstruct', () => {
       DeletionPolicy: 'Retain',
       UpdateReplacePolicy: 'Retain',
       Properties: {
-        BucketName: 'vg-000000-archive',
+        BucketName: 'vc-000000-archive',
         VersioningConfiguration: { Status: 'Enabled' },
         ObjectLockEnabled: true,
         ObjectLockConfiguration: {
@@ -227,7 +227,7 @@ describe('ReplicaStack and StorageConstruct', () => {
 
   test('creates an S3 service replication role covering photos and drive that cannot replicate deletes', () => {
     mainTemplate.hasResourceProperties('AWS::IAM::Role', {
-      RoleName: 'vixygrey-server-crr-role',
+      RoleName: 'vesper-cloud-crr-role',
       AssumeRolePolicyDocument: {
         Statement: [
           Match.objectLike({

@@ -58,7 +58,7 @@ export class DeployConstruct extends Construct {
 
     // 1. Branch-locked GitHub Actions CI pull-deploy role
     this.ciDeployRole = new iam.Role(this, 'GithubNixDeployRole', {
-      roleName: 'VixygreyServer-GithubNixDeploy-Role',
+      roleName: 'VesperCloud-GithubNixDeploy-Role',
       description:
         'Branch-locked GitHub OIDC role for pushing signed NixOS closures to S3 and triggering Selfhost-Switch',
       maxSessionDuration: cdk.Duration.hours(1),
@@ -231,7 +231,7 @@ export class DeployConstruct extends Construct {
 
     // 5. Manual-dispatch GitHub OIDC role strictly locked to ami.yml on main
     this.amiBuildRole = new iam.Role(this, 'GithubAmiBuildRole', {
-      roleName: 'VixygreyServer-GithubAmiBuild-Role',
+      roleName: 'VesperCloud-GithubAmiBuild-Role',
       description:
         'GitHub OIDC role restricted to manual ami.yml workflow runs on main for importing private NixOS ARM64 AMIs',
       maxSessionDuration: cdk.Duration.hours(2),
@@ -311,7 +311,7 @@ export function buildSelfhostSwitchScript(
     'on_exit() {',
     '  local rc=$?',
     '  if [[ "$rc" -eq 0 && "$SWITCH_STATUS" == "ok" ]]; then',
-    `    notify_ntfy "${HOST_NAME}: Selfhost-Switch succeeded" "\${SWITCH_DETAIL}" "default" "cherry_blossom"`,
+    `    notify_ntfy "${HOST_NAME}: Selfhost-Switch succeeded" "\${SWITCH_DETAIL}" "default" "crescent_moon"`,
     '  else',
     `    notify_ntfy "${HOST_NAME}: Selfhost-Switch failed (exit \${rc})" "\${SWITCH_DETAIL}" "high" "bat"`,
     '  fi',
@@ -343,9 +343,9 @@ export function buildSelfhostSwitchScript(
     'CURRENT_KERNEL="$(readlink -f /run/current-system/kernel 2>/dev/null || true)"',
     'REBOOT_NOTE="no kernel reboot required"',
     'if [[ -n "$BOOTED_KERNEL" && -n "$CURRENT_KERNEL" && "$BOOTED_KERNEL" != "$CURRENT_KERNEL" ]]; then',
-    '  systemctl stop yozakura-kernel-reboot.timer 2>/dev/null || true',
-    '  systemctl reset-failed yozakura-kernel-reboot.timer yozakura-kernel-reboot.service 2>/dev/null || true',
-    '  systemd-run --unit=yozakura-kernel-reboot --on-calendar="05:30:00 UTC" \\',
+    '  systemctl stop vesperine-kernel-reboot.timer 2>/dev/null || true',
+    '  systemctl reset-failed vesperine-kernel-reboot.timer vesperine-kernel-reboot.service 2>/dev/null || true',
+    '  systemd-run --unit=vesperine-kernel-reboot --on-calendar="05:30:00 UTC" \\',
     '    --description="Scheduled post-backup kernel reboot" -- systemctl reboot',
     '  REBOOT_NOTE="kernel changed; reboot scheduled for 05:30 UTC (respects backup shutdown inhibitors)"',
     'fi',

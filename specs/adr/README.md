@@ -26,7 +26,7 @@ Each record captures one decision: the context, what was chosen, what was reject
 | [0020](0020-nixos-host.md) | NixOS host configured by a flake; AWS CDK for AWS resources; pull-based deploys from a CI-built binary cache | — | Accepted *(amended by ADR-0021)* |
 | [0021](0021-services-vpn-only-and-theme.md) | Consolidate services, make everything but mail and ntfy VPN-only, add tasks, agent pushes, Atuin and weekly digest, and adopt Dracula-Sakura theme | — | Accepted |
 
-Decision IDs refer to [`OVERVIEW.md` §18](../../OVERVIEW.md#18-decisions). ADR-0015 through ADR-0021 record decisions made outside the D-list: the Vaultwarden replacement, split-horizon DNS, digest-pinned image updates via Renovate, the Rust tooling policy, zero-knowledge file storage via `rclone crypt` direct to S3, migrating the host OS to a flake-defined NixOS system, and consolidating to VPN-only native services with the Dracula-Sakura (`yozakura`) theme.
+Decision IDs refer to [`OVERVIEW.md` §18](../../OVERVIEW.md#18-decisions). ADR-0015 through ADR-0021 record decisions made outside the D-list: the Vaultwarden replacement, split-horizon DNS, digest-pinned image updates via Renovate, the Rust tooling policy, zero-knowledge file storage via `rclone crypt` direct to S3, migrating the host OS to a flake-defined NixOS system, and consolidating to VPN-only native services with the Dracula-Sakura (`vesperine`) theme.
 
 ## Template
 

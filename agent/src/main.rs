@@ -11,9 +11,9 @@ use clap::{Parser, Subcommand};
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "yozakura",
+    name = "vesperine",
     version,
-    about = "Unified NixOS host helper for yozakura: SSM tmpfs secrets, weekly digest, and SSH MOTD"
+    about = "Unified NixOS host helper for vesperine: SSM tmpfs secrets, weekly digest, and SSH MOTD"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -22,7 +22,7 @@ struct Cli {
 
 #[derive(Subcommand, Debug)]
 enum Commands {
-    /// Fetch SSM /vixygrey-server/secrets/* and write atomic 0400 files to tmpfs /run/secrets
+    /// Fetch SSM /vesper-cloud/secrets/* and write atomic 0400 files to tmpfs /run/secrets
     Secrets {
         /// SSM parameter prefix to fetch recursively with decryption
         #[arg(long, default_value = secrets::DEFAULT_SSM_PREFIX)]
@@ -47,14 +47,14 @@ enum Commands {
         #[arg(long, default_value = notify::DEFAULT_TOKEN_FILE)]
         token_file: PathBuf,
 
-        /// Non-identifying S3 bucket prefix for CloudWatch BucketSizeBytes queries (e.g. vg-000000)
-        #[arg(long, env = "YOZAKURA_BUCKET_PREFIX", default_value = "")]
+        /// Non-identifying S3 bucket prefix for CloudWatch BucketSizeBytes queries (e.g. vc-000000)
+        #[arg(long, env = "VESPERINE_BUCKET_PREFIX", default_value = "")]
         bucket_prefix: String,
 
         /// GitHub owner/repo to check for open flake.lock update PRs
         #[arg(
             long,
-            env = "YOZAKURA_GITHUB_REPO",
+            env = "VESPERINE_GITHUB_REPO",
             default_value = digest::DEFAULT_GITHUB_REPO
         )]
         github_repo: String,

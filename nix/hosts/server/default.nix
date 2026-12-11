@@ -9,7 +9,7 @@
     ./theme.nix
     ./digest.nix
   ];
-  networking.hostName = lib.mkForce "yozakura";
+  networking.hostName = lib.mkForce "vesperine";
   time.timeZone = "UTC";
 
   # All updates arrive through reviewed flake.lock PRs + CI binary cache + Selfhost-Switch.
@@ -27,7 +27,7 @@
       auto-optimise-store = true;
       trusted-users = [
         "root"
-        "yozakura"
+        "vesperine"
       ];
     };
 
@@ -59,7 +59,7 @@
     };
   };
   environment.systemPackages = with pkgs; [
-    yozakura
+    vesperine
     git
     jq
     curl

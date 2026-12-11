@@ -13,7 +13,7 @@ function synthMainTemplate(overrides: Partial<SelfhostConfig> = {}): Template {
   const app = createTestApp();
   const base = loadConfig('config.example.json');
   const config: SelfhostConfig = { ...base, ...overrides };
-  const stack = new SelfhostStack(app, 'VixygreyServerStack', {
+  const stack = new SelfhostStack(app, 'VesperCloudStack', {
     env: { account: config.accountId, region: config.awsRegion },
     config,
   });
@@ -28,7 +28,7 @@ describe('NixCacheConstruct and DeployConstruct', () => {
       DeletionPolicy: 'Retain',
       UpdateReplacePolicy: 'Retain',
       Properties: {
-        BucketName: 'vg-000000-nix-cache',
+        BucketName: 'vc-000000-nix-cache',
         PublicAccessBlockConfiguration: {
           BlockPublicAcls: true,
           BlockPublicPolicy: true,
@@ -70,7 +70,7 @@ describe('NixCacheConstruct and DeployConstruct', () => {
 
   test('CI deploy OIDC role is strictly locked to main branch and scoped to nix-cache, /deploy/*, and Selfhost-Switch on selfhost=server', () => {
     template.hasResourceProperties('AWS::IAM::Role', {
-      RoleName: 'VixygreyServer-GithubNixDeploy-Role',
+      RoleName: 'VesperCloud-GithubNixDeploy-Role',
       AssumeRolePolicyDocument: {
         Statement: [
           Match.objectLike({
@@ -80,7 +80,7 @@ describe('NixCacheConstruct and DeployConstruct', () => {
               StringEquals: {
                 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
                 'token.actions.githubusercontent.com:sub':
-                  'repo:vixygrey/vixygrey-server-setup:ref:refs/heads/main',
+                  'repo:vixygrey/vesper-cloud:ref:refs/heads/main',
               },
             },
           }),
@@ -96,7 +96,7 @@ describe('NixCacheConstruct and DeployConstruct', () => {
             Sid: 'WriteDeploySystemPathParam',
             Effect: 'Allow',
             Action: ['ssm:GetParameter', 'ssm:PutParameter'],
-            Resource: 'arn:aws:ssm:us-west-2:123456789012:parameter/vixygrey-server/deploy/*',
+            Resource: 'arn:aws:ssm:us-west-2:123456789012:parameter/vesper-cloud/deploy/*',
           }),
           Match.objectLike({
             Sid: 'SendSelfhostSwitchDocument',
@@ -136,8 +136,8 @@ describe('NixCacheConstruct and DeployConstruct', () => {
       }),
     });
 
-    const script = buildSelfhostSwitchScript('vg-000000', 'us-west-2', SSM_DEPLOY_SYSTEM_PATH_PARAM);
-    expect(script).toContain('s3://vg-000000-nix-cache?region=us-west-2');
+    const script = buildSelfhostSwitchScript('vc-000000', 'us-west-2', SSM_DEPLOY_SYSTEM_PATH_PARAM);
+    expect(script).toContain('s3://vc-000000-nix-cache?region=us-west-2');
     expect(script).toContain('nix-store --realise');
     expect(script).toContain('nix-env -p /nix/var/nix/profiles/system --rollback');
     expect(script).toContain('switch-to-configuration');
@@ -150,7 +150,7 @@ describe('NixCacheConstruct and DeployConstruct', () => {
 
   test('Manual AMI build OIDC role is locked to ami.yml on main alongside vmimport service role and 7-day staging bucket', () => {
     template.hasResourceProperties('AWS::S3::Bucket', {
-      BucketName: 'vg-000000-ami-import',
+      BucketName: 'vc-000000-ami-import',
       LifecycleConfiguration: {
         Rules: Match.arrayWith([
           Match.objectLike({
@@ -178,7 +178,7 @@ describe('NixCacheConstruct and DeployConstruct', () => {
     });
 
     template.hasResourceProperties('AWS::IAM::Role', {
-      RoleName: 'VixygreyServer-GithubAmiBuild-Role',
+      RoleName: 'VesperCloud-GithubAmiBuild-Role',
       AssumeRolePolicyDocument: {
         Statement: [
           Match.objectLike({
@@ -188,9 +188,9 @@ describe('NixCacheConstruct and DeployConstruct', () => {
               StringEquals: {
                 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
                 'token.actions.githubusercontent.com:sub':
-                  'repo:vixygrey/vixygrey-server-setup:ref:refs/heads/main',
+                  'repo:vixygrey/vesper-cloud:ref:refs/heads/main',
                 'token.actions.githubusercontent.com:job_workflow_ref':
-                  'vixygrey/vixygrey-server-setup/.github/workflows/ami.yml@refs/heads/main',
+                  'vixygrey/vesper-cloud/.github/workflows/ami.yml@refs/heads/main',
               },
             },
           }),

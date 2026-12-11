@@ -1,5 +1,5 @@
 {
-  description = "yozakura (vixygrey-server): declarative NixOS host flake for AWS Graviton";
+  description = "vesperine (vesper-cloud): declarative NixOS host flake for AWS Graviton";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
@@ -32,8 +32,8 @@
       hostnames = import ./nix/lib/hostnames.nix { inherit (nixpkgs) lib; };
       hardening = import ./nix/lib/hardening.nix;
       flakeRev = self.shortRev or self.dirtyShortRev or "dev";
-      yozakuraOverlay = _final: prev: {
-        yozakura = prev.callPackage ./nix/pkgs/yozakura.nix { };
+      vesperineOverlay = _final: prev: {
+        vesperine = prev.callPackage ./nix/pkgs/vesperine.nix { };
       };
 
       serverSystem = nixpkgs.lib.nixosSystem {
@@ -48,7 +48,7 @@
             ;
         };
         modules = [
-          { nixpkgs.overlays = [ yozakuraOverlay ]; }
+          { nixpkgs.overlays = [ vesperineOverlay ]; }
           "${nixpkgs}/nixos/maintainers/scripts/ec2/amazon-image.nix"
           home-manager.nixosModules.home-manager
           ./nix/hosts/server
@@ -64,17 +64,17 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          yozakura = pkgs.callPackage ./nix/pkgs/yozakura.nix { };
+          vesperine = pkgs.callPackage ./nix/pkgs/vesperine.nix { };
         in
         {
-          inherit yozakura;
-          default = yozakura;
+          inherit vesperine;
+          default = vesperine;
         }
       );
 
       nixosConfigurations = {
         server = serverSystem;
-        yozakura = serverSystem;
+        vesperine = serverSystem;
       };
 
       formatter = forAllSystems (
@@ -83,7 +83,7 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         pkgs.writeShellApplication {
-          name = "yozakura-nixfmt";
+          name = "vesperine-nixfmt";
           runtimeInputs = [
             pkgs.nixfmt
             pkgs.findutils
@@ -132,8 +132,8 @@
 
           theme-and-no-hardcoded-hex =
             let
-              errorPages = serverCfg.yozakura.theme.errorPagesDir;
-              minifluxCss = serverCfg.yozakura.theme.minifluxCss;
+              errorPages = serverCfg.vesperine.theme.errorPagesDir;
+              minifluxCss = serverCfg.vesperine.theme.minifluxCss;
             in
             pkgs.runCommand "check-theme-and-no-hardcoded-hex" { } ''
               set -euo pipefail
@@ -153,7 +153,7 @@
             '';
 
           server-invariants =
-            assert serverCfg.networking.hostName == "yozakura";
+            assert serverCfg.networking.hostName == "vesperine";
             assert serverCfg.virtualisation.amazon-init.enable == false;
             assert serverCfg.services.amazon-ssm-agent.enable == true;
             assert serverCfg.system.autoUpgrade.enable == false;
@@ -168,7 +168,7 @@
                 }
               ];
             pkgs.runCommand "check-server-invariants" { } ''
-              echo "Evaluated yozakura NixOS config: ${builtins.unsafeDiscardStringContext serverCfg.system.build.toplevel.drvPath}" > "$out"
+              echo "Evaluated vesperine NixOS config: ${builtins.unsafeDiscardStringContext serverCfg.system.build.toplevel.drvPath}" > "$out"
             '';
         }
       );

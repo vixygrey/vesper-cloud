@@ -46,9 +46,9 @@ Adopt a Rust component only when all four conditions hold:
 ### 3. Per-Component Requirements and Gates
 
 - **C1 (`rustic` + independent `restic` verification):**
-  - Nightly backups run via tool-neutral `backup.service` and `backup.timer` (`03:15 UTC`, `Persistent=true`, `systemd-inhibit --what=shutdown`) executing `rustic` with `/etc/rustic/vixygrey-server.toml` against `${bucketPrefix}-ec2-backups` using IMDSv2 instance-profile credentials (verify exact OpenDAL S3 backend syntax without static keys; stop and record in `## Outcome` if static keys would be required).
+  - Nightly backups run via tool-neutral `backup.service` and `backup.timer` (`03:15 UTC`, `Persistent=true`, `systemd-inhibit --what=shutdown`) executing `rustic` with `/etc/rustic/vesper-cloud.toml` against `${bucketPrefix}-ec2-backups` using IMDSv2 instance-profile credentials (verify exact OpenDAL S3 backend syntax without static keys; stop and record in `## Outcome` if static keys would be required).
   - Keep `restic` installed from Ubuntu apt as an independent second implementation for the weekly `restic check --read-data-subset=5%` integrity verification against the shared repository format.
-  - Keep `/vixygrey-server/restic/password` in SSM, never auto-run repository `init`, and alternate between `rustic` and `restic` during quarterly bare-metal restore drills.
+  - Keep `/vesper-cloud/restic/password` in SSM, never auto-run repository `init`, and alternate between `rustic` and `restic` during quarterly bare-metal restore drills.
 - **C2 (`Ferron` reverse proxy, gated on 10-criterion PoC):**
   - Keep `Caddy` as the live reverse proxy until `Ferron` passes all 10 PoC criteria on a staging or throwaway host:
     1. Per-host, per-path IP allowlist returning `404` off-VPN (`not 10.8.0.0/24`) for admin paths on `git.`, `mail.`, `files.`, and `links.`, and public-path allowlist only on `mail.<domain>`.
@@ -63,7 +63,7 @@ Adopt a Rust component only when all four conditions hold:
     10. Steady-state RSS <= 64 MB with all 10 hostnames configured (or explicit budget update in `NFR-RES-001`).
 - **C3 (`vixygrey-agent` Rust host agent in `agent/`):**
   - Single static `aarch64-unknown-linux-musl` binary using `rustls` only (zero OpenSSL) and the AWS SDK for Rust.
-  - Subcommands: `bundle fetch` (reads `/vixygrey-server/bundle/s3-uri` and `/vixygrey-server/bundle/sha256`, downloads, verifies SHA-256, extracts atomically to `/opt/vixygrey-server/host`), `secrets render` (paginated recursive decrypted `GetParametersByPath /vixygrey-server`, strict template engine rejecting undefined or non-allowlisted variables, atomic writes with explicit mode/owner, `0600 root:root` for secrets, writes `host.env`), `host facts` (resolves `PRIVATE_IP`, default-route `UPLINK_IFACE`, deterministic `/srv` EBS device path, and `HOSTED_ZONE_ID`), `metric put` (publishes `VixygreyServer/*` CloudWatch metrics), and `notify` (posts to loopback `http://127.0.0.1:2586/alerts` using the rendered bearer token).
+  - Subcommands: `bundle fetch` (reads `/vesper-cloud/bundle/s3-uri` and `/vesper-cloud/bundle/sha256`, downloads, verifies SHA-256, extracts atomically to `/opt/vesper-cloud/host`), `secrets render` (paginated recursive decrypted `GetParametersByPath /vesper-cloud`, strict template engine rejecting undefined or non-allowlisted variables, atomic writes with explicit mode/owner, `0600 root:root` for secrets, writes `host.env`), `host facts` (resolves `PRIVATE_IP`, default-route `UPLINK_IFACE`, deterministic `/srv` EBS device path, and `HOSTED_ZONE_ID`), `metric put` (publishes `VesperCloud/*` CloudWatch metrics), and `notify` (posts to loopback `http://127.0.0.1:2586/alerts` using the rendered bearer token).
   - Delivered without AWS CLI: LaunchTemplate enables `instanceMetadataTags: 'enabled'` and sets tags `VixygreyAgentUrl` and `VixygreyAgentSha256`. Constant UserData reads both tags via IMDSv2, downloads the pinned GitHub Release binary, verifies SHA-256 (failing closed on mismatch), and runs `vixygrey-agent bundle fetch` then `bootstrap.sh`.
   - Redacting `Debug` implementations ensure no secret values are ever logged.
   - Cargo CI enforces `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo deny check`, `cargo audit`, and reproducible tagged `aarch64-unknown-linux-musl` releases.
@@ -96,7 +96,7 @@ Adopt a Rust component only when all four conditions hold:
 - **Evidence:**
   - Audited `rustic v0.12.0` (`Cargo.lock`: `opendal v0.59.5`, `rustic_backend v0.8.0`) and upstream `apache/opendal v0.59.5` (`core/services/s3/src/{config,backend}.rs`).
   - `opendal-service-s3` builds `reqsign_aws_v4::DefaultCredentialProvider::builder()` with `disable_ec2_metadata = false` by default (`builder.no_imds()` is only called when `disable_ec2_metadata = true`). Omitting `access_key_id` and `secret_access_key` in `[repository.options]` authenticates automatically via EC2 IMDSv2 instance-profile credentials.
-  - Verified `host/config/rustic/vixygrey-server.toml.tmpl` directly against the official `rustic v0.12.0` binary (`rustic -P <profile> show-config` exited `0` with zero unknown fields under `deny_unknown_fields`, and a full `init` -> `backup` -> `snapshots` -> `forget` (`prune = true`) -> `check --read-data` round-trip exited `0`).
+  - Verified `host/config/rustic/vesper-cloud.toml.tmpl` directly against the official `rustic v0.12.0` binary (`rustic -P <profile> show-config` exited `0` with zero unknown fields under `deny_unknown_fields`, and a full `init` -> `backup` -> `snapshots` -> `forget` (`prune = true`) -> `check --read-data` round-trip exited `0`).
   - Ubuntu apt `restic` remains installed for independent weekly `restic check --read-data-subset=5%` verification against the shared repository format.
 
 ### 2026-12-11: C2 (Ferron `2.8.1` Reverse Proxy 10-Criterion PoC Gate, T2.5.5)

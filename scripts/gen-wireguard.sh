@@ -70,7 +70,7 @@ chmod 700 "${REPO_ROOT}/.secrets" "${WG_DIR}" "${CLIENTS_DIR}"
 if [[ -z "${ENDPOINT}" ]] && command -v aws >/dev/null 2>&1; then
   ENDPOINT="$(aws cloudformation describe-stacks \
     --region "${AWS_REGION}" \
-    --stack-name VixygreyServerStack \
+    --stack-name VesperCloudStack \
     --query "Stacks[0].Outputs[?OutputKey=='ElasticIpAddress'].OutputValue | [0]" \
     --output text 2>/dev/null || true)"
   if [[ "${ENDPOINT}" == "None" ]]; then
@@ -80,7 +80,7 @@ fi
 
 if [[ -z "${ENDPOINT}" ]]; then
   ENDPOINT="<ELASTIC_IP>"
-  echo "Note: VixygreyServerStack is not deployed yet; using placeholder '${ENDPOINT}' in client profiles."
+  echo "Note: VesperCloudStack is not deployed yet; using placeholder '${ENDPOINT}' in client profiles."
   echo "Re-run with --endpoint <EIP> after 'cdk deploy' to refresh client profiles without rotating keys."
 fi
 

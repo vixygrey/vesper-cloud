@@ -1,10 +1,10 @@
 {
-  "name": "vixygrey-server-cdk",
+  "name": "vesper-cloud-cdk",
   "version": "0.1.0",
   "private": true,
-  "description": "AWS CDK infrastructure for vixygrey-server",
+  "description": "AWS CDK infrastructure for vesper-cloud",
   "bin": {
-    "vixygrey-server": "bin/app.js"
+    "vesper-cloud": "bin/app.js"
   },
   "scripts": {
     "build": "tsc",

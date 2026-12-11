@@ -1,7 +1,7 @@
 # Runbook: Offline Crypt, Atuin, and Backup Key Escrow
 
 - **Traces:** `FR-CLIENT-001`, `NFR-SEC-006`, `NFR-BKP-001`, [ADR-0015](../../specs/adr/0015-git-synced-secret-manager.md), [ADR-0019](../../specs/adr/0019-file-storage-rclone-s3.md), [ADR-0021](../../specs/adr/0021-services-vpn-only-and-theme.md)
-- **Criticality:** **Catastrophic data loss if lost.** Neither AWS nor `yozakura` can recover client-side encrypted keys.
+- **Criticality:** **Catastrophic data loss if lost.** Neither AWS nor `vesperine` can recover client-side encrypted keys.
 
 ## Keys Under Dual Custody
 
@@ -9,15 +9,15 @@ Every key below must exist in **both**:
 1. Your **Git-synced secret manager** (primary day-to-day store, synced over WireGuard to `soft-serve`).
 2. At least one **offline physical or hardware escrow copy** (sealed paper emergency sheet in a safe/lockbox and/or an offline encrypted hardware token stored separately from your laptop and phone).
 
-| Key | Protects | Stored on `yozakura` or AWS SSM? | Impact if Lost |
+| Key | Protects | Stored on `vesperine` or AWS SSM? | Impact if Lost |
 |---|---|---|---|
 | `drive-crypt` `password` + `password2` (salt) | `<bucket-prefix>-drive` and `<bucket-prefix>-drive-replica` | **Never** | Permanent loss of all encrypted Drive documents and media in S3 |
 | `archive-crypt` `password` + `password2` (salt) | `<bucket-prefix>-archive` (Glacier Deep Archive) | **Never** | Permanent loss of all cold project archives |
 | **Atuin** encryption key (`~/.local/share/atuin/key`) | End-to-end encrypted shell history synced via `atuin.example.com` | **Never** | Cannot decrypt synced shell history on a new device |
-| `rustic` / `restic` repository password | `<bucket-prefix>-ec2-backups` (all host state, `soft-serve` repos, DB dumps, Stalwart backup) | SSM `/vixygrey-server/secrets/restic/password` (runtime only) | Cannot restore host backups if AWS account or SSM is inaccessible |
+| `rustic` / `restic` repository password | `<bucket-prefix>-ec2-backups` (all host state, `soft-serve` repos, DB dumps, Stalwart backup) | SSM `/vesper-cloud/secrets/restic/password` (runtime only) | Cannot restore host backups if AWS account or SSM is inaccessible |
 | Secret manager master passphrase / recovery key | The Git-synced secret manager vault itself | **Never** | Lockout from all stored credentials and crypt keys |
 
-> **Never store `drive-crypt`, `archive-crypt`, or Atuin keys in AWS SSM Parameter Store, Git, `cdk/config.json`, or anywhere on `yozakura`.**
+> **Never store `drive-crypt`, `archive-crypt`, or Atuin keys in AWS SSM Parameter Store, Git, `cdk/config.json`, or anywhere on `vesperine`.**
 
 ---
 
@@ -52,7 +52,7 @@ Record the BIP39 mnemonic / base64 key in both your Git-synced secret manager an
 
 ### 1.3 Escrow the `rustic` / `restic` Repository Password
 
-When `scripts/seed-secrets.sh` generates `/vixygrey-server/secrets/restic/password`, it keeps the password out of scrollback (piping to your secret manager CLI or a temporary `0600` file you shred after recording). Copy that exact password onto your offline escrow sheet alongside the bucket name `<bucket-prefix>-ec2-backups` and region `us-west-2`.
+When `scripts/seed-secrets.sh` generates `/vesper-cloud/secrets/restic/password`, it keeps the password out of scrollback (piping to your secret manager CLI or a temporary `0600` file you shred after recording). Copy that exact password onto your offline escrow sheet alongside the bucket name `<bucket-prefix>-ec2-backups` and region `us-west-2`.
 
 ---
 
@@ -62,7 +62,7 @@ If both your laptop and phone are lost at once:
 
 1. **Recover AWS console / CLI access** using your AWS root/IAM Identity Center recovery credentials.
 2. **Recover the secret manager vault** from either:
-   - Live `yozakura` (via AWS SSM Session Manager break-glass -> pull encrypted bare repo from `/srv/soft-serve`), or
+   - Live `vesperine` (via AWS SSM Session Manager break-glass -> pull encrypted bare repo from `/srv/soft-serve`), or
    - The `<bucket-prefix>-ec2-backups` S3 bucket using the escrowed `rustic`/`restic` repository password.
 3. **Unlock the secret manager** with your escrowed master passphrase.
 4. **Restore `rclone` access:** Recreate `~/.config/rclone/rclone.conf` (`0600`) by obscuring the escrowed `drive-crypt` and `archive-crypt` passwords and salts with `rclone obscure`. Confirm `rclone ls drive-crypt:docs` lists decrypted filenames.

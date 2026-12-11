@@ -1,6 +1,6 @@
 # System Requirements Specification (SRS)
 
-- **Project:** `vixygrey-server`
+- **Project:** `vesper-cloud`
 - **Status:** Baseline (Rev 3 + Design Review Remediation + ADR-0018 Rust Tooling + ADR-0019 `rclone crypt` + ADR-0020 NixOS Host + ADR-0021 Services, VPN-Only Surface & Dracula-Sakura Theme)
 - **Target Region:** `us-west-2` (primary), `us-east-2` (photo and drive replicas)
 - **Precedence:** Normative for acceptance criteria (see [`AGENTS.md`](../AGENTS.md) §5)
@@ -12,7 +12,7 @@
 
 ### 1.1 System Purpose
 
-`vixygrey-server` (host **`yozakura`**) replaces commercial cloud services (mail, calendar, contacts, tasks, encrypted cloud drive and cold archives, photo backup, private Git hosting including Obsidian vault and `chezmoi` dotfiles, password/secret sync, push notifications, RSS, shell history sync, private DNS, and VPN egress) with modular, open-source services running on a single hardened AWS Graviton (`t4g.medium`, with a Phase 5 sizing check for `t4g.small`) instance. AWS resources are provisioned declaratively with AWS CDK (TypeScript), and the host runs **NixOS** configured by a flake in this repository (`ADR-0020`, `ADR-0021`), using 100% native NixOS service modules with zero OCI containers required.
+`vesper-cloud` (host **`vesperine`**) replaces commercial cloud services (mail, calendar, contacts, tasks, encrypted cloud drive and cold archives, photo backup, private Git hosting including Obsidian vault and `chezmoi` dotfiles, password/secret sync, push notifications, RSS, shell history sync, private DNS, and VPN egress) with modular, open-source services running on a single hardened AWS Graviton (`t4g.medium`, with a Phase 5 sizing check for `t4g.small`) instance. AWS resources are provisioned declaratively with AWS CDK (TypeScript), and the host runs **NixOS** configured by a flake in this repository (`ADR-0020`, `ADR-0021`), using 100% native NixOS service modules with zero OCI containers required.
 
 ### 1.2 Target Client Environment
 
@@ -43,9 +43,9 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **Priority:** Must
 - **References:** SDS §2.1, §2.2; ADR-0010, ADR-0012
 - **Description:** The AWS infrastructure must be defined in a TypeScript AWS CDK v2 application (`cdk/`) reading typed configuration from `cdk/config.json` (or an alternate file via `--context configFile=...`, such as `cdk/config.staging.json`). Configuration fields include `accountId`, `domainName`, `bucketPrefix`, `awsRegion`, `sesRegion`, `replicaRegion`, `alertEmail`, `serviceHostnames`, `vpnPeers`, `bedrockRegions`, `monthlyCostBudgetUsd`, and `monthlyBedrockBudgetUsd`. It must synthesize three stacks:
-  1. `VixygreyServerStack` deployed to `us-west-2`.
-  2. `VixygreyServerReplicaStack` deployed to `us-east-2` owning the cross-region photo and drive replica buckets.
-  3. `VixygreyServerHealthStack` deployed to `us-east-1` owning the 3 Route 53 public endpoint health checks, their `us-east-1` CloudWatch alarms, and a `us-east-1` SNS alert topic subscribed to `alertEmail`.
+  1. `VesperCloudStack` deployed to `us-west-2`.
+  2. `VesperCloudReplicaStack` deployed to `us-east-2` owning the cross-region photo and drive replica buckets.
+  3. `VesperCloudHealthStack` deployed to `us-east-1` owning the 3 Route 53 public endpoint health checks, their `us-east-1` CloudWatch alarms, and a `us-east-1` SNS alert topic subscribed to `alertEmail`.
 - **Acceptance Criteria:**
   - `npx cdk synth` succeeds without warnings or unresolved environment tokens.
   - `npx cdk deploy --all` provisions all three stacks idempotently from a bootstrapped AWS account.
@@ -106,7 +106,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `FR-HOST-002`: CI-Built Signed S3 Binary Cache and Pull-Based `Selfhost-Switch` Deploys
 - **Priority:** Must
 - **References:** SDS §2.12, §3.1; ADR-0020
-- **Description:** The 4 GiB EC2 host must **never** evaluate or build its own NixOS configuration. On merge to `main`, an ARM64 GitHub Actions runner must build `.#nixosConfigurations.server.config.system.build.toplevel`, sign the store paths using a binary-cache signing key (private key in GitHub Actions secret; public key in `nix.settings.trusted-public-keys`), copy the closure to `s3://${bucketPrefix}-nix-cache?region=us-west-2`, assume a CDK-provisioned GitHub OIDC role restricted strictly to `repo:vixygrey/vixygrey-server-setup:ref:refs/heads/main`, write the built store path to SSM `/vixygrey-server/deploy/system-path`, and trigger SSM Run Command document `Selfhost-Switch` on instances tagged `selfhost=server`. `Selfhost-Switch` must realize the signed closure from S3 via the instance profile, update `/nix/var/nix/profiles/system`, execute `<path>/bin/switch-to-configuration switch`, and report success or failure to ntfy `/alerts`.
+- **Description:** The 4 GiB EC2 host must **never** evaluate or build its own NixOS configuration. On merge to `main`, an ARM64 GitHub Actions runner must build `.#nixosConfigurations.server.config.system.build.toplevel`, sign the store paths using a binary-cache signing key (private key in GitHub Actions secret; public key in `nix.settings.trusted-public-keys`), copy the closure to `s3://${bucketPrefix}-nix-cache?region=us-west-2`, assume a CDK-provisioned GitHub OIDC role restricted strictly to `repo:vixygrey/vesper-cloud:ref:refs/heads/main`, write the built store path to SSM `/vesper-cloud/deploy/system-path`, and trigger SSM Run Command document `Selfhost-Switch` on instances tagged `selfhost=server`. `Selfhost-Switch` must realize the signed closure from S3 via the instance profile, update `/nix/var/nix/profiles/system`, execute `<path>/bin/switch-to-configuration switch`, and report success or failure to ntfy `/alerts`.
 - **Acceptance Criteria:**
   - Merging a Nix module change to `main` converges the running EC2 instance without modifying CloudFormation or replacing the EC2 instance.
   - Unsigned or tampered store paths in S3 are rejected by Nix signature verification (`trusted-public-keys`).
@@ -126,7 +126,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `FR-STORAGE-001`: Primary Server-Accessed S3 Buckets with Non-Identifying Prefix
 - **Priority:** Must
 - **References:** SDS §2.4; ADR-0009, ADR-0018, ADR-0019
-- **Description:** `StorageConstruct` must create three server-accessed primary buckets in `us-west-2` using a dot-free, non-identifying `bucketPrefix` from config (for example `vg-000000` in examples) so bucket names neither break virtual-hosted-style TLS nor leak the apex domain:
+- **Description:** `StorageConstruct` must create three server-accessed primary buckets in `us-west-2` using a dot-free, non-identifying `bucketPrefix` from config (for example `vc-000000` in examples) so bucket names neither break virtual-hosted-style TLS nor leak the apex domain:
   1. `${bucketPrefix}-ente-photos` (Ente encrypted object store)
   2. `${bucketPrefix}-mail-blobs` (Stalwart message body and attachment blob store)
   3. `${bucketPrefix}-ec2-backups` (`rustic`/`restic` backup repository)
@@ -147,7 +147,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `FR-STORAGE-003`: Cross-Region Photo and Drive Replication to `us-east-2`
 - **Priority:** Must
 - **References:** SDS §2.4; ADR-0012, ADR-0019
-- **Description:** `VixygreyServerReplicaStack` in `us-east-2` must provision two replica buckets (`${bucketPrefix}-ente-photos-replica` and `${bucketPrefix}-drive-replica`), each with `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, and a 90-day noncurrent version expiration lifecycle rule. `StorageConstruct` must configure S3 Cross-Region Replication from `${bucketPrefix}-ente-photos` -> `${bucketPrefix}-ente-photos-replica` and from `${bucketPrefix}-drive` -> `${bucketPrefix}-drive-replica` (replicating drive objects as `INTELLIGENT_TIERING`) using dedicated `s3.amazonaws.com` service IAM roles. Delete-marker replication must be disabled on both rules, and neither `EC2-VixygreyServer-Role` nor device permission sets may have any permissions on either replica bucket.
+- **Description:** `VesperCloudReplicaStack` in `us-east-2` must provision two replica buckets (`${bucketPrefix}-ente-photos-replica` and `${bucketPrefix}-drive-replica`), each with `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, and a 90-day noncurrent version expiration lifecycle rule. `StorageConstruct` must configure S3 Cross-Region Replication from `${bucketPrefix}-ente-photos` -> `${bucketPrefix}-ente-photos-replica` and from `${bucketPrefix}-drive` -> `${bucketPrefix}-drive-replica` (replicating drive objects as `INTELLIGENT_TIERING`) using dedicated `s3.amazonaws.com` service IAM roles. Delete-marker replication must be disabled on both rules, and neither `EC2-VesperCloud-Role` nor device permission sets may have any permissions on either replica bucket.
 - **Acceptance Criteria:**
   - Objects uploaded to `${bucketPrefix}-ente-photos` and `${bucketPrefix}-drive` replicate automatically to `${bucketPrefix}-ente-photos-replica` and `${bucketPrefix}-drive-replica` respectively.
   - Deleting an object in either primary bucket does not replicate a delete marker to its replica.
@@ -156,15 +156,15 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `FR-STORAGE-004`: Client-Encrypted Direct Drive Bucket (`${bucketPrefix}-drive`)
 - **Priority:** Must
 - **References:** SDS §2.4; ADR-0019
-- **Description:** `StorageConstruct` must provision `${bucketPrefix}-drive` in `us-west-2` with `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, and zero CORS rules. Lifecycle policies must transition current objects to `INTELLIGENT_TIERING` at day 0 (so large media objects tier down automatically while small documents under 128 KB stay in the frequent tier), expire noncurrent versions after 30 days, and abort incomplete multipart uploads after 7 days. The bucket is replicated to `${bucketPrefix}-drive-replica` (`FR-STORAGE-003`) and holds two top-level logical prefixes under `rclone crypt`: `docs/` (scheduled two-way desktop sync, on-demand phone access) and `media/` (write-once streaming/copy on demand, excluded from bisync). `EC2-VixygreyServer-Role` must have **zero** IAM statements referencing this bucket.
+- **Description:** `StorageConstruct` must provision `${bucketPrefix}-drive` in `us-west-2` with `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, and zero CORS rules. Lifecycle policies must transition current objects to `INTELLIGENT_TIERING` at day 0 (so large media objects tier down automatically while small documents under 128 KB stay in the frequent tier), expire noncurrent versions after 30 days, and abort incomplete multipart uploads after 7 days. The bucket is replicated to `${bucketPrefix}-drive-replica` (`FR-STORAGE-003`) and holds two top-level logical prefixes under `rclone crypt`: `docs/` (scheduled two-way desktop sync, on-demand phone access) and `media/` (write-once streaming/copy on demand, excluded from bisync). `EC2-VesperCloud-Role` must have **zero** IAM statements referencing this bucket.
 - **Acceptance Criteria:**
   - CDK Jest tests confirm `${bucketPrefix}-drive` enforces `BLOCK_ALL`, `S3_MANAGED`, `enforceSSL`, versioning, `RETAIN`, day-0 `INTELLIGENT_TIERING`, 30-day noncurrent expiry, 7-day multipart abort, zero CORS, and replication to `${bucketPrefix}-drive-replica` with delete-marker replication off.
-  - `EC2-VixygreyServer-Role` IAM policy contains zero references to `${bucketPrefix}-drive` or `${bucketPrefix}-drive-replica`.
+  - `EC2-VesperCloud-Role` IAM policy contains zero references to `${bucketPrefix}-drive` or `${bucketPrefix}-drive-replica`.
 
 #### `FR-STORAGE-005`: Cold Archive Bucket with S3 Object Lock (`${bucketPrefix}-archive`)
 - **Priority:** Must
 - **References:** SDS §2.4; ADR-0019
-- **Description:** `StorageConstruct` must provision `${bucketPrefix}-archive` in `us-west-2` with `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, and **S3 Object Lock** enabled at bucket creation time (`objectLockEnabled: true`, `objectLockDefaultRetention: ObjectLockRetention.governance(Duration.days(365))`). Objects are uploaded directly with storage class `DEEP_ARCHIVE` (180-day minimum billing, multi-hour restore). Lifecycle rules expire noncurrent versions after the retention period ends (366 days) and abort incomplete multipart uploads after 7 days. Cross-region replication is intentionally omitted by default (Deep Archive already spans multiple AZs). `EC2-VixygreyServer-Role` and phone credentials must have **zero** access to this bucket.
+- **Description:** `StorageConstruct` must provision `${bucketPrefix}-archive` in `us-west-2` with `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, and **S3 Object Lock** enabled at bucket creation time (`objectLockEnabled: true`, `objectLockDefaultRetention: ObjectLockRetention.governance(Duration.days(365))`). Objects are uploaded directly with storage class `DEEP_ARCHIVE` (180-day minimum billing, multi-hour restore). Lifecycle rules expire noncurrent versions after the retention period ends (366 days) and abort incomplete multipart uploads after 7 days. Cross-region replication is intentionally omitted by default (Deep Archive already spans multiple AZs). `EC2-VesperCloud-Role` and phone credentials must have **zero** access to this bucket.
 - **Acceptance Criteria:**
   - CDK Jest tests confirm `${bucketPrefix}-archive` sets `ObjectLockEnabled: true` with 365-day `GOVERNANCE` default retention at creation time, `BLOCK_ALL`, `S3_MANAGED`, `enforceSSL`, versioning, `RETAIN`, and 7-day multipart abort.
   - Attempting to delete or overwrite a locked archive object using desktop `ArchiveWrite` credentials fails with `AccessDenied`.
@@ -175,7 +175,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `FR-NET-001`: WireGuard VPN Hub and Peer Profiles
 - **Priority:** Must
 - **References:** SDS §3.3, §5.3; ADR-0001
-- **Description:** The host must run WireGuard (`wg-quick@wg0.service`) on `10.8.0.1/24` listening on UDP `51820`, with `net.ipv4.ip_forward=1` and nftables masquerading for `10.8.0.0/24` strictly on the uplink interface. Server and peer keys must be generated once (`scripts/gen-wireguard.sh`), stored in `.secrets/clients/` (gitignored) and SSM (`/vixygrey-server/wireguard/*`), and never regenerated on reboot or restore. Peers must be allocated as:
+- **Description:** The host must run WireGuard (`wg-quick@wg0.service`) on `10.8.0.1/24` listening on UDP `51820`, with `net.ipv4.ip_forward=1` and nftables masquerading for `10.8.0.0/24` strictly on the uplink interface. Server and peer keys must be generated once (`scripts/gen-wireguard.sh`), stored in `.secrets/clients/` (gitignored) and SSM (`/vesper-cloud/wireguard/*`), and never regenerated on reboot or restore. Peers must be allocated as:
   - `10.8.0.2/32`: Phone (full tunnel with per-app streaming exclusions, DNS `10.8.0.1`)
   - `10.8.0.3/32`: Desktop (default split-tunnel profile `AllowedIPs = 10.8.0.0/24` and secondary full-tunnel profile `AllowedIPs = 0.0.0.0/0`, DNS `10.8.0.1`)
   - `10.8.0.4/32`: Spare / recovery peer stored offline
@@ -241,7 +241,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - **Listeners & Access:** SSH on `10.8.0.1:22` (VPN-only), HTTP on `127.0.0.1:23232` (proxied at `https://git.<domain>` over VPN for token-authenticated HTTPS Git, e.g. Obsidian mobile), `git-daemon` disabled (`git.enabled = false`), anonymous access `no-access`. State (SQLite DB + bare repos) resides in `/srv/soft-serve` with pinned UID/GID.
   - **Per-Device User Isolation:** Owner holds admin access; **one `soft-serve` user per device** is provisioned and added as a read-write collaborator **only** on the repositories that device needs (e.g. phone receives secrets + Obsidian vault, not `chezmoi`). Revoking a lost device deletes that user.
   - **Server-Side Hooks:** A flake-managed `pre-receive` hook rejects non-fast-forward updates and ref deletions on the default branch of the secrets repository, Obsidian vault, and `chezmoi` repository (tested in CI against a throwaway bare repo). An optional `post-receive` mirror hook pushes selected allowlisted repos to GitHub (disabled by default).
-  - **Welcome Banner:** The `config` repository README includes a 🌸 Dracula-Sakura banner and repository index.
+  - **Welcome Banner:** The `config` repository README includes a 🌙 Dracula-Sakura banner and repository index.
 - **Acceptance Criteria:**
   - External connections to `<EIP>:22` fail; SSH on `10.8.0.1:22` and HTTPS Git on `https://git.<domain>` succeed over WireGuard.
   - A phone device user can push to the secrets repo and Obsidian vault but receives permission denied on `chezmoi` and other private repos.
@@ -265,7 +265,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `FR-SVC-004`: Ente API-Only End-to-End Encrypted Photos on S3 (VPN-Only)
 - **Priority:** Must
 - **References:** SDS §4.8; ADR-0003, ADR-0012, ADR-0020, ADR-0021
-- **Description:** Native `services.ente` (`museum` API server only; web apps dropped) must run on `yozakura` behind the reverse proxy at VPN-only `https://photos-api.<domain>`, backed by the shared pinned `services.postgresql` (`postgresql_16`, state in `/srv/postgresql`) and S3 bucket `${bucketPrefix}-ente-photos`. `museum.yaml` sets the API origin to `https://photos-api.<domain>`, removes `apps.public-albums` and web origins, loads secrets (`key.encryption`, `key.hash`, `jwt.secret`, Postgres password, SMTP credentials) from `/run/secrets`, and relays login OTP emails through local Stalwart `:587`. S3 authentication tests the EC2 instance profile first (`ADR-0003`), falling back to scoped IAM user `ente-s3` only if required, with the empirical result recorded in `ADR-0003` `## Outcome`.
+- **Description:** Native `services.ente` (`museum` API server only; web apps dropped) must run on `vesperine` behind the reverse proxy at VPN-only `https://photos-api.<domain>`, backed by the shared pinned `services.postgresql` (`postgresql_16`, state in `/srv/postgresql`) and S3 bucket `${bucketPrefix}-ente-photos`. `museum.yaml` sets the API origin to `https://photos-api.<domain>`, removes `apps.public-albums` and web origins, loads secrets (`key.encryption`, `key.hash`, `jwt.secret`, Postgres password, SMTP credentials) from `/run/secrets`, and relays login OTP emails through local Stalwart `:587`. S3 authentication tests the EC2 instance profile first (`ADR-0003`), falling back to scoped IAM user `ente-s3` only if required, with the empirical result recorded in `ADR-0003` `## Outcome`.
 - **Acceptance Criteria:**
   - Mobile and desktop Ente apps authenticate against `https://photos-api.<domain>` over WireGuard and upload encrypted photos to `${bucketPrefix}-ente-photos` (which replicate to `${bucketPrefix}-ente-photos-replica` in `us-east-2`).
   - `photos.<domain>` and `albums.<domain>` do not exist in DNS or proxy routing; off-VPN requests to `photos-api.<domain>` return `404`.
@@ -275,8 +275,8 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **References:** SDS §4.5; ADR-0020, ADR-0021
 - **Description:** Native `services.ntfy-sh` (`2.38.3`) must serve public `https://ntfy.<domain>` via the reverse proxy and bind loopback `127.0.0.1:2586` for local host alerts. State lives in SQLite under `/srv/ntfy`. Because `ntfy` validates access tokens in plaintext (only passwords are bcrypt), all `NTFY_AUTH_USERS`, `NTFY_AUTH_ACCESS`, and `NTFY_AUTH_TOKENS` values are delivered via `services.ntfy-sh.environmentFile = "/run/secrets/ntfy.env"` (never in `services.ntfy-sh.settings` or `/nix/store`), enforcing `auth-default-access: deny-all` with:
   - `*:up*:write-only` for anonymous UnifiedPush delivery.
-  - `server` user with write-only access to `alerts` and `digest` (token from `/vixygrey-server/secrets/ntfy/server_token`).
-  - `desktop` user with write-only access strictly to `agents` and `alerts` (covering both AI harness pushes and desktop `rclone bisync` failure notifications; revocable token stored in `/vixygrey-server/secrets/ntfy/desktop_token`, never in Git or `/nix/store`, with the client's copy in the owner's secret manager) and read access for the owner's phone user. Convention: project-prefixed titles, priorities `default` (done), `high` (needs input), `urgent` (failed), tags 🌸 `cherry_blossom` (done / digest), ❓ (needs input), 🦇 `bat` (failed), and optional click URL.
+  - `server` user with write-only access to `alerts` and `digest` (token from `/vesper-cloud/secrets/ntfy/server_token`).
+  - `desktop` user with write-only access strictly to `agents` and `alerts` (covering both AI harness pushes and desktop `rclone bisync` failure notifications; revocable token stored in `/vesper-cloud/secrets/ntfy/desktop_token`, never in Git or `/nix/store`, with the client's copy in the owner's secret manager) and read access for the owner's phone user. Convention: project-prefixed titles, priorities `default` (done), `high` (needs input), `urgent` (failed), tags 🌙 `crescent_moon` (done / digest), ❓ (needs input), 🦇 `bat` (failed), and optional click URL.
 - **Acceptance Criteria:**
   - Unauthenticated reads or writes to arbitrary topics are rejected (`HTTP 401`/`403`).
   - Unauthenticated `POST` to `/up1234567890` succeeds for UnifiedPush delivery.
@@ -302,52 +302,52 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `FR-SVC-008`: Desktop Amazon Bedrock Integration
 - **Priority:** Must
 - **References:** SDS §2.7, §5.4; ADR-0004
-- **Description:** AI coding harnesses on the desktop must authenticate directly to Amazon Bedrock using short-lived AWS IAM Identity Center credentials (`aws sso login --profile bedrock`). The `BedrockInvoke` permission set must grant `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`, `bedrock:Converse`, and `bedrock:ConverseStream` on target cross-region inference-profile ARNs and underlying foundation-model ARNs in `bedrockRegions`. The EC2 instance role (`EC2-VixygreyServer-Role`) must have zero Bedrock permissions.
+- **Description:** AI coding harnesses on the desktop must authenticate directly to Amazon Bedrock using short-lived AWS IAM Identity Center credentials (`aws sso login --profile bedrock`). The `BedrockInvoke` permission set must grant `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`, `bedrock:Converse`, and `bedrock:ConverseStream` on target cross-region inference-profile ARNs and underlying foundation-model ARNs in `bedrockRegions`. The EC2 instance role (`EC2-VesperCloud-Role`) must have zero Bedrock permissions.
 - **Acceptance Criteria:**
   - Desktop CLI invokes configured Bedrock inference profiles using the SSO profile.
-  - `EC2-VixygreyServer-Role` IAM policy contains no `bedrock:*` statements.
+  - `EC2-VesperCloud-Role` IAM policy contains no `bedrock:*` statements.
 
 ---
 
 ### 2.6 Host Operations, Weekly Digest, Health Checks, and Theme (`FR-OPS`, `FR-THEME`)
 
-#### `FR-OPS-001`: Unified `yozakura` Rust Host Binary (`secrets`, `digest`, `motd`)
+#### `FR-OPS-001`: Unified `vesperine` Rust Host Binary (`secrets`, `digest`, `motd`)
 - **Priority:** Must
 - **References:** SDS §3.4, §5.2; ADR-0018, ADR-0020, ADR-0021
-- **Description:** The repository's Rust crate (`agent/`, static `aarch64-unknown-linux-musl` binary packaged via Nix as **`yozakura`**, rustls-only with zero OpenSSL and redacting `Debug` secret types) must provide three subcommands:
-  1. `yozakura secrets`: Fetch `/vixygrey-server/secrets/*` recursively from SSM Parameter Store (paginated, decrypted, isolated from CI-writable `/vixygrey-server/deploy/*`) and atomically materialize each secret to tmpfs `/run/secrets/<name>` (`0400`, owned by the consuming pinned service user).
-  2. `yozakura digest`: Executed weekly by a NixOS systemd timer (Sunday evening owner time, expressed in UTC) to post a Markdown report to ntfy topic `digest` (🌸 `cherry_blossom` tag, `default` priority) covering: last backup snapshot timestamp/size + weekly `rustic`/`restic` verify result, `/` & `/srv` & `/nix/store` usage, wildcard and Stalwart cert days-to-expiry, CloudWatch alarm states, Cost Explorer month-to-date spend and forecast highlighting AWS Marketplace / Bedrock (`H3`), S3 `BucketSizeBytes`, current NixOS generation & flake revision, and whether a `flake.lock` update PR is open. Uses read-only instance-role IAM grants `ce:GetCostAndUsage`, `ce:GetCostForecast`, `cloudwatch:GetMetricData`, and `cloudwatch:DescribeAlarms`.
-  3. `yozakura motd`: Generates the dynamic plain-ANSI login screen on SSH sessions (`10.8.0.1:2222`): 🌸 header, service up/down status (rose = up, red = down), last backup age, disk usage, and current NixOS generation (no images).
+- **Description:** The repository's Rust crate (`agent/`, static `aarch64-unknown-linux-musl` binary packaged via Nix as **`vesperine`**, rustls-only with zero OpenSSL and redacting `Debug` secret types) must provide three subcommands:
+  1. `vesperine secrets`: Fetch `/vesper-cloud/secrets/*` recursively from SSM Parameter Store (paginated, decrypted, isolated from CI-writable `/vesper-cloud/deploy/*`) and atomically materialize each secret to tmpfs `/run/secrets/<name>` (`0400`, owned by the consuming pinned service user).
+  2. `vesperine digest`: Executed weekly by a NixOS systemd timer (Sunday evening owner time, expressed in UTC) to post a Markdown report to ntfy topic `digest` (🌙 `crescent_moon` tag, `default` priority) covering: last backup snapshot timestamp/size + weekly `rustic`/`restic` verify result, `/` & `/srv` & `/nix/store` usage, wildcard and Stalwart cert days-to-expiry, CloudWatch alarm states, Cost Explorer month-to-date spend and forecast highlighting AWS Marketplace / Bedrock (`H3`), S3 `BucketSizeBytes`, current NixOS generation & flake revision, and whether a `flake.lock` update PR is open. Uses read-only instance-role IAM grants `ce:GetCostAndUsage`, `ce:GetCostForecast`, `cloudwatch:GetMetricData`, and `cloudwatch:DescribeAlarms`.
+  3. `vesperine motd`: Generates the dynamic plain-ANSI login screen on SSH sessions (`10.8.0.1:2222`): 🌙 header, service up/down status (rose = up, red = down), last backup age, disk usage, and current NixOS generation (no images).
 - **Acceptance Criteria:**
   - `cargo test`, `cargo clippy -- -D warnings`, `cargo deny check`, and `cargo audit` pass in CI with zero OpenSSL crates.
-  - Manual invocation of `yozakura digest` delivers a complete Markdown summary to ntfy topic `digest`.
-  - Logging into `yozakura` over `10.8.0.1:2222` renders the plain-ANSI `yozakura motd` summary cleanly.
+  - Manual invocation of `vesperine digest` delivers a complete Markdown summary to ntfy topic `digest`.
+  - Logging into `vesperine` over `10.8.0.1:2222` renders the plain-ANSI `vesperine motd` summary cleanly.
 
-#### `FR-OPS-002`: Route 53 Public Endpoint Health Checks (`VixygreyServerHealthStack` in `us-east-1`)
+#### `FR-OPS-002`: Route 53 Public Endpoint Health Checks (`VesperCloudHealthStack` in `us-east-1`)
 - **Priority:** Must
 - **References:** SDS §2.2, §2.9; ADR-0021
-- **Description:** `VixygreyServerHealthStack` (deployed to `us-east-1`, where Route 53 publishes health-check CloudWatch metrics) must provision three Route 53 health checks monitoring the only public endpoints, each paired with a `us-east-1` CloudWatch alarm routing to a `us-east-1` SNS topic subscribed to `alertEmail`:
+- **Description:** `VesperCloudHealthStack` (deployed to `us-east-1`, where Route 53 publishes health-check CloudWatch metrics) must provision three Route 53 health checks monitoring the only public endpoints, each paired with a `us-east-1` CloudWatch alarm routing to a `us-east-1` SNS topic subscribed to `alertEmail`:
   1. HTTPS health check on `https://mail.<domain>/healthz/live` (unauthenticated Stalwart liveness probe returning `200`, explicitly allowlisted in Caddy).
   2. TCP health check on `mail.<domain>:25`.
   3. HTTPS health check on `https://ntfy.<domain>/v1/health`.
-  VPN-only services remain monitored internally via `OnFailure=notify-ntfy@%n.service` and `yozakura digest`.
+  VPN-only services remain monitored internally via `OnFailure=notify-ntfy@%n.service` and `vesperine digest`.
 - **Acceptance Criteria:**
-  - CDK Jest tests assert `VixygreyServerHealthStack` synthesizes in `us-east-1` with all three Route 53 health checks (`/healthz/live`, TCP `25`, `/v1/health`), CloudWatch alarms, and SNS email subscription.
+  - CDK Jest tests assert `VesperCloudHealthStack` synthesizes in `us-east-1` with all three Route 53 health checks (`/healthz/live`, TCP `25`, `/v1/health`), CloudWatch alarms, and SNS email subscription.
   - All three health checks report `Healthy` after deployment (verified on staging).
 
-#### `FR-THEME-001`: Dracula-Sakura Theme and `yozakura` Host Identity
+#### `FR-THEME-001`: Dracula-Sakura Theme and `vesperine` Host Identity
 - **Priority:** Must
 - **References:** SDS §4.10; ADR-0021
 - **Description:** Host identity and every themable surface must derive from a single pinned flake input (`github:vixygrey/vixygrey-linux-setup`, reading `theme/palette.json`: `bg #282a36`, `panel #323448`, `fg #f8f8f2`, `rose #ff9fe3`, `blush #ffc2ec`, `lilac #d4b2ff`, `mint #8af7cf`, `peach #ffcf93`, `red #ff7aa8`, `yellow #fff0a8`, `comment #8a88c7`) with zero hard-coded colors in Nix modules:
-  - Hostname `networking.hostName = "yozakura"` (prefixing CloudWatch alarms `yozakura-*`, ntfy titles, and WireGuard peer comments).
+  - Hostname `networking.hostName = "vesperine"` (prefixing CloudWatch alarms `vesperine-*`, ntfy titles, and WireGuard peer comments).
   - Admin shell via Home Manager applying the owner's Starship, `btop`, and `bat` Dracula-Sakura configs from the same flake input.
-  - Dynamic ANSI login banner (`yozakura motd`).
+  - Dynamic ANSI login banner (`vesperine motd`).
   - Proxy static HTML error pages (`403`, `404`, `502`, maintenance) generated from `palette.json` with zero external assets.
   - Miniflux custom stylesheet generated from `palette.json` and applied idempotently.
-  - ntfy tag conventions (🌸 `cherry_blossom`, 🦇 `bat`, ❓) and `soft-serve` welcome README banner.
+  - ntfy tag conventions (🌙 `crescent_moon`, 🦇 `bat`, ❓) and `soft-serve` welcome README banner.
 - **Acceptance Criteria:**
   - Grep over `nix/` confirms color hex codes are sourced exclusively from `builtins.fromJSON` of the pinned `linux-setup` `theme/palette.json`.
-  - Proxy `404` page, Miniflux CSS, admin shell prompt, `yozakura motd`, and `soft-serve` welcome README render in the Dracula-Sakura palette with zero external assets.
+  - Proxy `404` page, Miniflux CSS, admin shell prompt, `vesperine motd`, and `soft-serve` welcome README render in the Dracula-Sakura palette with zero external assets.
 
 #### `FR-CLIENT-001`: Zero-Knowledge `rclone crypt` Direct-to-S3 Sync, Media Streaming, and Cold Archive
 - **Priority:** Must
@@ -371,7 +371,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `NFR-SEC-001`: Zero Plaintext Secrets or Identifying Metadata in Repository
 - **Priority:** Must
 - **References:** AGENTS.md §2; SDS §2.5, §3.3, §5.3; ADR-0020, ADR-0021
-- **Description:** No secret, private key, password, token, real domain name, real AWS account ID, Elastic IP, private AMI ID, or hosted zone ID may appear in CDK source code, Nix flake files, client examples, commits, or PR descriptions (and no `sops-nix`/`agenix` encrypted blobs in this public repo). All server secrets must be seeded once into AWS SSM Parameter Store as `SecureString` parameters under `/vixygrey-server/secrets/*` (isolated from CI-writable `/vixygrey-server/deploy/*`) via `scripts/seed-secrets.sh` (without printing secrets to terminal scrollback), and materialized at boot by `selfhost-secrets.service` (`yozakura secrets`) into tmpfs `/run/secrets/` with permissions `0400` owned by each consuming pinned service user. All local generated key material and rendered WireGuard client profiles must live exclusively under `.secrets/` (gitignored).
+- **Description:** No secret, private key, password, token, real domain name, real AWS account ID, Elastic IP, private AMI ID, or hosted zone ID may appear in CDK source code, Nix flake files, client examples, commits, or PR descriptions (and no `sops-nix`/`agenix` encrypted blobs in this public repo). All server secrets must be seeded once into AWS SSM Parameter Store as `SecureString` parameters under `/vesper-cloud/secrets/*` (isolated from CI-writable `/vesper-cloud/deploy/*`) via `scripts/seed-secrets.sh` (without printing secrets to terminal scrollback), and materialized at boot by `selfhost-secrets.service` (`vesperine secrets`) into tmpfs `/run/secrets/` with permissions `0400` owned by each consuming pinned service user. All local generated key material and rendered WireGuard client profiles must live exclusively under `.secrets/` (gitignored).
 - **Acceptance Criteria:**
   - CI `gitleaks` and `scripts/check-privacy.sh` pass with zero findings on every commit and PR.
   - Every file under `/run/secrets/` on the host lives on `tmpfs` with mode `0400` and matches its consuming service user.
@@ -379,12 +379,12 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `NFR-SEC-002`: IAM Explicit Deny Against Bucket/Version Destruction and Least-Privilege SSM
 - **Priority:** Must
 - **References:** SDS §2.7
-- **Description:** `EC2-VixygreyServer-Role` must:
+- **Description:** `EC2-VesperCloud-Role` must:
   1. Include an explicit `Deny` policy statement for `s3:DeleteObjectVersion`, `s3:PutBucketVersioning`, `s3:PutLifecycleConfiguration`, `s3:PutBucketPolicy`, and `s3:DeleteBucket` across all three server-accessed primary buckets (`ente-photos`, `mail-blobs`, `ec2-backups`), hold read-only access to `${bucketPrefix}-nix-cache`, and hold **zero** access to `${bucketPrefix}-drive`, `${bucketPrefix}-drive-replica`, `${bucketPrefix}-archive`, or `${bucketPrefix}-ente-photos-replica`.
-  2. Grant `ssm:GetParametersByPath` / `ssm:GetParameter(s)` on **both** `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/secrets` and `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/secrets/*` (for `yozakura secrets`), plus `ssm:GetParameter` on `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/deploy/system-path` (for `Selfhost-Switch`), isolating CI-writable deploy parameters from `/run/secrets`.
+  2. Grant `ssm:GetParametersByPath` / `ssm:GetParameter(s)` on **both** `arn:aws:ssm:${region}:${account}:parameter/vesper-cloud/secrets` and `arn:aws:ssm:${region}:${account}:parameter/vesper-cloud/secrets/*` (for `vesperine secrets`), plus `ssm:GetParameter` on `arn:aws:ssm:${region}:${account}:parameter/vesper-cloud/deploy/system-path` (for `Selfhost-Switch`), isolating CI-writable deploy parameters from `/run/secrets`.
 - **Acceptance Criteria:**
   - Attempting `aws s3api delete-object --bucket ${bucketPrefix}-ec2-backups --key <k> --version-id <v>` from the EC2 instance fails with an explicit deny error.
-  - `aws ssm get-parameters-by-path --path /vixygrey-server/secrets --recursive --with-decryption` succeeds from the EC2 instance and excludes `/vixygrey-server/deploy/system-path`.
+  - `aws ssm get-parameters-by-path --path /vesper-cloud/secrets --recursive --with-decryption` succeeds from the EC2 instance and excludes `/vesper-cloud/deploy/system-path`.
 
 #### `NFR-SEC-003`: Native NixOS Service Policy (Zero OCI Containers by Default)
 - **Priority:** Must
@@ -415,7 +415,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **References:** SDS §2.11, §4.9; ADR-0004, ADR-0013, ADR-0019
 - **Description:** Client devices must access S3 buckets with narrow, revocable credentials and strict offline key custody:
   1. **Desktop IAM Identity Center:** Provision two permission sets alongside `BedrockInvoke`: `DriveSync` (`s3:ListBucket`, `GetObject`, `PutObject`, `DeleteObject`, `AbortMultipartUpload`, `ListBucketMultipartUploads` on `${bucketPrefix}-drive` only; explicit `Deny` on `s3:DeleteObjectVersion`, `PutBucket*`, `PutLifecycleConfiguration`, `PutBucketVersioning`) and `ArchiveWrite` (`s3:ListBucket`, `ListBucketMultipartUploads`, `PutObject`, `GetObject`, `RestoreObject`, `AbortMultipartUpload` on `${bucketPrefix}-archive` only; explicit `Deny` on `s3:DeleteObject*`, `PutObjectRetention`, `BypassGovernanceRetention`, `PutBucket*`). `rclone` uses `env_auth = true` with the AWS SSO profile (verified on AWS SDK for Go v2; `aws configure export-credentials` documented as fallback).
-  2. **Phone (Termux):** Prefer IAM Identity Center device-code login (`DriveSync` only). If interactive re-login proves unworkable on mobile, a dedicated IAM user `vixygrey-server-phone-drive` scoped solely to the `DriveSync` policy (zero archive or replica access) is permitted as a documented exception, with its key stored only in the phone's secret manager entry, rotated every 90 days, and revoked via the lost-device runbook.
+  2. **Phone (Termux):** Prefer IAM Identity Center device-code login (`DriveSync` only). If interactive re-login proves unworkable on mobile, a dedicated IAM user `vesper-cloud-phone-drive` scoped solely to the `DriveSync` policy (zero archive or replica access) is permitted as a documented exception, with its key stored only in the phone's secret manager entry, rotated every 90 days, and revoked via the lost-device runbook.
   3. **Crypt & History Key Custody:** Separate passwords and salts for `drive-crypt` and `archive-crypt`, plus the client-side **Atuin** shell history encryption key (`ADR-0021`), must be stored in the Git-synced secret manager AND backed up in offline physical/hardware escrow alongside the `rustic`/`restic` repository password. None of these client keys may ever be written to AWS SSM Parameter Store or the EC2 host.
 - **Acceptance Criteria:**
   - CDK / IAM policy assertions confirm `DriveSync` denies version deletion and bucket policy/lifecycle changes, `ArchiveWrite` denies all deletes and Object Lock bypasses, and neither grants access to replica buckets.
@@ -431,7 +431,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `NFR-SEC-008`: Zero Secrets in `/nix/store` and Tmpfs Runtime Secret Delivery
 - **Priority:** Must
 - **References:** SDS §3.3; ADR-0020
-- **Description:** Because `/nix/store` is world-readable, **no secret value may ever enter the Nix store, flake evaluation, or this public repository** (no `sops-nix` or `agenix` encrypted blobs in Git). `selfhost-secrets.service` (oneshot ordered before every secret-consuming unit) must fetch `/vixygrey-server/*` recursively from AWS SSM Parameter Store and write each secret to `/run/secrets/<name>` on **tmpfs** with mode `0400`, owned by the consuming service's pinned user. Services must reference secrets exclusively via `*File` options (`passwordFile`, etc.), systemd `LoadCredential=`, or `EnvironmentFile=` pointing into `/run/secrets`.
+- **Description:** Because `/nix/store` is world-readable, **no secret value may ever enter the Nix store, flake evaluation, or this public repository** (no `sops-nix` or `agenix` encrypted blobs in Git). `selfhost-secrets.service` (oneshot ordered before every secret-consuming unit) must fetch `/vesper-cloud/*` recursively from AWS SSM Parameter Store and write each secret to `/run/secrets/<name>` on **tmpfs** with mode `0400`, owned by the consuming service's pinned user. Services must reference secrets exclusively via `*File` options (`passwordFile`, etc.), systemd `LoadCredential=`, or `EnvironmentFile=` pointing into `/run/secrets`.
 - **Acceptance Criteria:**
   - `mount` confirms `/run/secrets` resides on `tmpfs`; `stat` confirms every file under `/run/secrets` has mode `0400` and matches its consuming service user.
   - Searching `/nix/store` derivations for SSM secret values returns zero matches.
@@ -445,7 +445,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - Reverse proxy HTTP access logs must be disabled by default (or have client IPs truncated/redacted if temporarily enabled for debugging).
   - Stalwart logging must log to container stdout (`Console` without ANSI colors) at `info`/`warn` level without logging message bodies or PII payloads.
 - **Acceptance Criteria:**
-  - `/etc/systemd/journald.conf.d/10-vixygrey-server.conf` enforces `SystemMaxUse=256M` and `MaxRetentionSec=14d`.
+  - `/etc/systemd/journald.conf.d/10-vesper-cloud.conf` enforces `SystemMaxUse=256M` and `MaxRetentionSec=14d`.
   - Active reverse proxy configuration omits access log recording on public routes.
 ---
 
@@ -469,15 +469,15 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **Description:** Defined declaratively in `nix/hosts/server/backup.nix`, tool-neutral `backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`) and `backup.service` must execute with `set -Eeuo pipefail`, a `systemd-inhibit --what=shutdown` lock preventing kernel-update reboots from interrupting pruning, and an `EXIT` trap guaranteeing safe cleanup. The backup job must:
   1. Never auto-run repository `init` (repository initialization is an explicit one-time deploy step).
   2. Create application-consistent dumps in `/srv/_dumps` (`sqlite3 .backup` for `soft-serve` and `ntfy`; `pg_dumpall | zstd` for shared PostgreSQL covering Ente, Miniflux, and Atuin; Stalwart 1.x online RocksDB checkpoint backup to `/srv/_dumps/stalwart` with zero mail downtime) and `fsync`.
-  3. Run Nix-packaged `rustic` with `/etc/rustic/vixygrey-server.toml` (referencing `/run/secrets/restic-password` on tmpfs, `0400`) to back up `/srv` (including `/srv/soft-serve` repos and `/srv/_dumps`, excluding live DB files) to `${bucketPrefix}-ec2-backups` using IMDSv2 instance-profile credentials (zero static S3 keys). Host OS and service configs are reproducible from the Git flake and excluded from backup.
+  3. Run Nix-packaged `rustic` with `/etc/rustic/vesper-cloud.toml` (referencing `/run/secrets/restic-password` on tmpfs, `0400`) to back up `/srv` (including `/srv/soft-serve` repos and `/srv/_dumps`, excluding live DB files) to `${bucketPrefix}-ec2-backups` using IMDSv2 instance-profile credentials (zero static S3 keys). Host OS and service configs are reproducible from the Git flake and excluded from backup.
   4. Enforce retention via `rustic forget --prune` (`keep-daily = 7`, `keep-weekly = 4`, `keep-monthly = 6`).
   5. Keep Nix-packaged `restic` as an independent second implementation and execute `restic check --read-data-subset=5%` weekly against the repository written by `rustic`. A failure in either tool raises a high-priority alert.
-  6. Publish CloudWatch custom metric `VixygreyServer/BackupSuccess = 1` and deliver low-priority success / high-priority failure alerts to ntfy loopback (`http://127.0.0.1:2586/alerts`).
+  6. Publish CloudWatch custom metric `VesperCloud/BackupSuccess = 1` and deliver low-priority success / high-priority failure alerts to ntfy loopback (`http://127.0.0.1:2586/alerts`).
 - **Acceptance Criteria:**
   - A snapshot written by `rustic` is listed by `restic snapshots` and passes `restic check --read-data-subset=5%`.
-  - Manual invocation of `backup.service` completes with exit code `0`, publishes `VixygreyServer/BackupSuccess`, and delivers the ntfy alert.
+  - Manual invocation of `backup.service` completes with exit code `0`, publishes `VesperCloud/BackupSuccess`, and delivers the ntfy alert.
   - Simulating a mid-script failure leaves Stalwart running and delivers a high-priority failure alert to ntfy.
-  - `EC2-VixygreyServer-Role` remains denied object-version purge (`NFR-SEC-002`).
+  - `EC2-VesperCloud-Role` remains denied object-version purge (`NFR-SEC-002`).
 
 #### `NFR-BKP-002`: RPO / RTO Targets and Mandatory Go-Live Bare-Metal Restore Drill
 - **Priority:** Must
@@ -501,18 +501,18 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - `system.autoUpgrade.enable` is `false` in the evaluated NixOS config.
   - Scheduled weekly `flake.lock` update workflow is active in `.github/workflows/`.
 
-#### `NFR-OPS-002`: Host and Application Monitoring & Alerting (`yozakura-*`)
+#### `NFR-OPS-002`: Host and Application Monitoring & Alerting (`vesperine-*`)
 - **Priority:** Must
 - **References:** SDS §2.9, §5.2; ADR-0021
 - **Description:**
-  - `MonitoringConstruct` must create an SNS alert topic subscribed by `alertEmail` and CloudWatch alarms (prefixed `yozakura-`) for:
-    1. `yozakura-status-check-system` (`StatusCheckFailed_System` -> EC2 `recover` action + SNS)
-    2. `yozakura-status-check-instance` (`StatusCheckFailed_Instance` -> SNS)
-    3. `yozakura-cpu-surplus-credits` (`CPUSurplusCreditsCharged` -> SNS)
-    4. `yozakura-backup-heartbeat` (`VixygreyServer/BackupSuccess` missing data > 26 hours -> SNS)
+  - `MonitoringConstruct` must create an SNS alert topic subscribed by `alertEmail` and CloudWatch alarms (prefixed `vesperine-`) for:
+    1. `vesperine-status-check-system` (`StatusCheckFailed_System` -> EC2 `recover` action + SNS)
+    2. `vesperine-status-check-instance` (`StatusCheckFailed_Instance` -> SNS)
+    3. `vesperine-cpu-surplus-credits` (`CPUSurplusCreditsCharged` -> SNS)
+    4. `vesperine-backup-heartbeat` (`VesperCloud/BackupSuccess` missing data > 26 hours -> SNS)
     5. Route 53 public endpoint health-check alarms (`FR-OPS-002`: `mail.` HTTPS JMAP, `mail.:25` TCP, `ntfy.` HTTPS `/v1/health` -> SNS).
   - `MonitoringConstruct` must configure an Amazon Data Lifecycle Manager (DLM) policy snapshotting the `/srv` EBS data volume daily at `04:00 UTC` and retaining 7 snapshots.
-  - Host systemd units must wire `OnFailure=notify-ntfy@%n.service` (posting via `yozakura` to `http://127.0.0.1:2586/alerts` with 🦇 tag), alongside host timers checking `/` and `/srv` disk usage (> 75% threshold) and wildcard + Stalwart TLS certificate expiration (< 14 days), feeding both immediate alerts and weekly `yozakura digest`.
+  - Host systemd units must wire `OnFailure=notify-ntfy@%n.service` (posting via `vesperine` to `http://127.0.0.1:2586/alerts` with 🦇 tag), alongside host timers checking `/` and `/srv` disk usage (> 75% threshold) and wildcard + Stalwart TLS certificate expiration (< 14 days), feeding both immediate alerts and weekly `vesperine digest`.
 - **Acceptance Criteria:**
   - All CloudWatch and Route 53 health-check alarms exist in `OK` state after initial deployment and backup completion.
   - Failing a monitored systemd unit triggers an alert message to ntfy `/alerts`.
@@ -555,7 +555,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 | `FR-STORAGE-003` | Cross-region photo and drive replication to `us-east-2` | §2.4 | ADR-0012, ADR-0019 | Upload replication, delete-marker & `AccessDenied` tests |
 | `FR-STORAGE-004` | Client-encrypted direct drive bucket (`-drive`, Intelligent-Tiering) | §2.4 | ADR-0019 | CDK lifecycle/CRR test + zero instance-role access check |
 | `FR-STORAGE-005` | Cold archive bucket (`-archive`, Object Lock governance 1y, Deep Archive) | §2.4 | ADR-0019 | CDK Object Lock test + delete-denial check |
-| `FR-NET-001` | WireGuard `10.8.0.0/24` + `.secrets/clients/` profiles (`yozakura`) | §3.3, §5.3 | ADR-0001, ADR-0021 | `wg show` + peer ping + un-masqueraded proxy check |
+| `FR-NET-001` | WireGuard `10.8.0.0/24` + `.secrets/clients/` profiles (`vesperine`) | §3.3, §5.3 | ADR-0001, ADR-0021 | `wg show` + peer ping + un-masqueraded proxy check |
 | `FR-NET-002` | Native NixOS `nftables` (6 public ports), `sshd` on `10.8.0.1:2222`, `soft-serve` on `10.8.0.1:22` | §3.2 | ADR-0016, ADR-0020, ADR-0021 | External `nmap` + `ss -tulnp` bind check |
 | `FR-NET-003` | Tagged `serviceHostnames` (`public`: `mail`/`ntfy`; `vpn`: `git`/`rss`/`photos-api`/`atuin`) | §4.2 | ADR-0016, ADR-0019, ADR-0021 | `dig @10.8.0.1` vs `dig @1.1.1.1` (`NXDOMAIN` for VPN names) |
 | `FR-NET-004` | Wildcard `*.<domain>` DNS-01 TLS (`:443` only, no `:80`), VPN-only routing & themed error pages | §4.3, App. A | ADR-0016, ADR-0018, ADR-0020, ADR-0021 | CT log check + Off-VPN `404` (incl. XFF) vs On-VPN `200` |
@@ -567,23 +567,23 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 | `FR-SVC-008` | Desktop Bedrock via IAM Identity Center | §2.7, §2.11, §5.4 | ADR-0004 | `aws bedrock` call via desktop SSO |
 | `FR-SVC-009` | Atuin (`services.atuin`, VPN-only `atuin.`) on shared PostgreSQL + `openRegistration = false` | §4.9 | ADR-0020, ADR-0021 | Shell history sync over VPN + registration closed |
 | `FR-CLIENT-001` | Zero-knowledge `rclone crypt` desktop bisync, media mount, archive & Termux | §2.11, §4.11 | ADR-0013, ADR-0019 | Encrypted object inspection, bisync `--resync`, archive restore |
-| `FR-OPS-001` | Unified `yozakura` Rust host binary (`secrets`, `digest`, `motd`) + CE/CW read-only IAM | §3.4, §5.2 | ADR-0018, ADR-0020, ADR-0021 | `cargo test`/`deny`/`audit` + `digest` ntfy + SSH MOTD |
-| `FR-OPS-002` | `VixygreyServerHealthStack` (`us-east-1`): Route 53 checks (`mail./healthz/live`, TCP `25`, `ntfy./v1/health`) + SNS | §2.2, §2.9 | ADR-0021 | CDK Jest test + Route 53 `Healthy` check |
-| `FR-THEME-001` | Dracula-Sakura theme from pinned `vixygrey-linux-setup` `palette.json` + host `yozakura` | §4.10 | ADR-0021 | Zero hard-coded hex audit + rendered surfaces check |
-| `NFR-SEC-001` | Zero secrets/metadata in Git; SSM `/vixygrey-server/secrets/*` -> tmpfs `/run/secrets` (`0400`) | §2.5, §3.3, §5.3 | ADR-0020, ADR-0021 | CI `gitleaks` + `check-privacy.sh` + `stat` |
+| `FR-OPS-001` | Unified `vesperine` Rust host binary (`secrets`, `digest`, `motd`) + CE/CW read-only IAM | §3.4, §5.2 | ADR-0018, ADR-0020, ADR-0021 | `cargo test`/`deny`/`audit` + `digest` ntfy + SSH MOTD |
+| `FR-OPS-002` | `VesperCloudHealthStack` (`us-east-1`): Route 53 checks (`mail./healthz/live`, TCP `25`, `ntfy./v1/health`) + SNS | §2.2, §2.9 | ADR-0021 | CDK Jest test + Route 53 `Healthy` check |
+| `FR-THEME-001` | Dracula-Sakura theme from pinned `vixygrey-linux-setup` `palette.json` + host `vesperine` | §4.10 | ADR-0021 | Zero hard-coded hex audit + rendered surfaces check |
+| `NFR-SEC-001` | Zero secrets/metadata in Git; SSM `/vesper-cloud/secrets/*` -> tmpfs `/run/secrets` (`0400`) | §2.5, §3.3, §5.3 | ADR-0020, ADR-0021 | CI `gitleaks` + `check-privacy.sh` + `stat` |
 | `NFR-SEC-002` | Explicit S3 `Deny` + zero drive/archive access + scoped `/secrets` & `/deploy/system-path` SSM grants | §2.7 | ADR-0019, ADR-0020 | Version-delete denial + `get-parameters-by-path` |
 | `NFR-SEC-003` | 100% native NixOS modules (zero OCI containers by default; loopback-only policy if ever added) | §4.1 | ADR-0017, ADR-0018, ADR-0020, ADR-0021 | `ss -tulnp` bind check |
 | `NFR-SEC-004` | Stalwart Auto-ban + public TCP `22` closed | §3.2, §4.6 | ADR-0021 | Stalwart config check + external `nmap` |
 | `NFR-SEC-005` | Supply-chain pinning via `flake.lock`, Nix hashes & signed binary cache | §3.1 | ADR-0018, ADR-0020 | `nix flake check` + unsigned path rejection |
 | `NFR-SEC-006` | Device IAM Identity Center (`DriveSync`/`ArchiveWrite`), phone fallback, crypt + Atuin key escrow | §2.11, §4.11 | ADR-0013, ADR-0019, ADR-0021 | Policy deny tests + escrow/lost-device runbooks |
 | `NFR-SEC-007` | Systemd sandboxing (`ProtectSystem=strict`, etc.; exposure `<= 4.0`) | §4.1 | ADR-0020 | `systemd-analyze security <unit>` |
-| `NFR-SEC-008` | Zero secrets in `/nix/store`; tmpfs `/run/secrets` `0400` via `selfhost-secrets.service` (`yozakura secrets`) | §3.3 | ADR-0020, ADR-0021 | `mount` + `stat /run/secrets/*` + store audit |
+| `NFR-SEC-008` | Zero secrets in `/nix/store`; tmpfs `/run/secrets` `0400` via `selfhost-secrets.service` (`vesperine secrets`) | §3.3 | ADR-0020, ADR-0021 | `mount` + `stat /run/secrets/*` + store audit |
 | `NFR-PRIV-001` | Journald 14d/256M cap + reverse proxy access logs off | §3.1, §4.3 | ADR-0018, ADR-0020 | Journald config + proxy config validation |
 | `NFR-RES-001` | ~1.3 GB across 9 native services + 30 GB root `nix.gc` + 2 GB swap + 7-day `t4g.small` sizing gate | §3.1, §4.1 | ADR-0018..0021 | `free -m` + `nix.gc` + `ADR-0021` `## Outcome` |
 | `NFR-BKP-001` | Nightly online dumps (`soft-serve`, `ntfy`, `pg_dumpall` Ente+Miniflux+Atuin, Stalwart) + `rustic`/`restic` | §5.1 | ADR-0018..0021 | `backup.service` + `restic snapshots` + `restic check` |
 | `NFR-BKP-002` | RPO 24h / RTO <= 2h + alternating `rustic`/`restic` restore drills (`T5.6`) | §5.1 | ADR-0018, ADR-0020 | Full bare-metal restore drill (both tools) |
 | `NFR-OPS-001` | Weekly `flake.lock` PRs + `Selfhost-Switch` + kernel-diff `05:30 UTC` reboot | §3.1, §4.1 | ADR-0017, ADR-0020 | `system.autoUpgrade = false` + weekly lock workflow |
-| `NFR-OPS-002` | `yozakura-*` CloudWatch & Route 53 health alarms, DLM snapshots, `OnFailure` ntfy alerts | §2.9, §5.2 | ADR-0018, ADR-0020, ADR-0021 | Alarm state + `OnFailure` trigger check |
+| `NFR-OPS-002` | `vesperine-*` CloudWatch & Route 53 health alarms, DLM snapshots, `OnFailure` ntfy alerts | §2.9, §5.2 | ADR-0018, ADR-0020, ADR-0021 | Alarm state + `OnFailure` trigger check |
 | `NFR-OPS-003` | Total cost, `UsageTypeGroup` egress, and Marketplace/AI Bedrock budgets | §2.10 | — | CDK budget assertion + AI budget verification |
 | `NFR-OPS-004` | Chrony (`services.chrony`) locked to Amazon Time Sync `169.254.169.123` | §3.1 | ADR-0020 | `chronyc tracking` verification |
 

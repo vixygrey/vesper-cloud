@@ -10,31 +10,31 @@ const app = new cdk.App();
 const configFile = app.node.tryGetContext('configFile') as string | undefined;
 const config = loadConfig(configFile);
 
-const replicaStack = new ReplicaStack(app, 'VixygreyServerReplicaStack', {
+const replicaStack = new ReplicaStack(app, 'VesperCloudReplicaStack', {
   env: {
     account: config.accountId,
     region: config.replicaRegion,
   },
   config,
-  description: 'Cross-region S3 photo and drive replica stack for vixygrey-server',
+  description: 'Cross-region S3 photo and drive replica stack for vesper-cloud',
 });
 
-const mainStack = new SelfhostStack(app, 'VixygreyServerStack', {
+const mainStack = new SelfhostStack(app, 'VesperCloudStack', {
   env: {
     account: config.accountId,
     region: config.awsRegion,
   },
   config,
-  description: 'Primary AWS infrastructure stack for vixygrey-server (yozakura)',
+  description: 'Primary AWS infrastructure stack for vesper-cloud (vesperine)',
 });
 
-const healthStack = new HealthStack(app, 'VixygreyServerHealthStack', {
+const healthStack = new HealthStack(app, 'VesperCloudHealthStack', {
   env: {
     account: config.accountId,
     region: HEALTH_STACK_REGION,
   },
   config,
-  description: 'us-east-1 Route 53 public endpoint health checks and alarms for yozakura',
+  description: 'us-east-1 Route 53 public endpoint health checks and alarms for vesperine',
 });
 
 mainStack.addStackDependency(replicaStack);

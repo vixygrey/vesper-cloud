@@ -12,7 +12,7 @@ Following the migration to a flake-defined NixOS host (`ADR-0020`) and zero-know
 1. **Lighter native services & removals:** Forgejo (~384 MB + web UI) is heavier than needed when only private Git hosting over SSH/HTTPS is required; FreshRSS provides only a compatibility API rather than a native client API; Ente web apps (`photos.`, `albums.`) and Linkding are unused (bookmarks live in the Obsidian vault with a web clipper).
 2. **Moving personal repos off GitHub:** The owner is moving the Obsidian vault and `chezmoi` dotfiles repository onto self-hosted Git alongside the encrypted secret manager repository.
 3. **VPN-only by default:** Keeping only Mail (Stalwart) and UnifiedPush (`ntfy`) on the public internet eliminates public TCP `22` (SSH) and public TCP `80` (plain HTTP), shrinks public DNS records to just `mail.` and `ntfy.`, and hides internal service hostnames from Certificate Transparency logs via a wildcard DNS-01 certificate (`*.<domain>`).
-4. **Operational additions & identity:** Adding CalDAV VTODO tasks (on existing Stalwart), a dedicated `agents` ntfy topic, self-hosted `Atuin` shell history sync, a weekly Markdown digest, Route 53 public endpoint health checks, and a unified **Dracula-Sakura** theme (`yozakura`) generated from `github:vixygrey/vixygrey-linux-setup`'s `theme/palette.json`.
+4. **Operational additions & identity:** Adding CalDAV VTODO tasks (on existing Stalwart), a dedicated `agents` ntfy topic, self-hosted `Atuin` shell history sync, a weekly Markdown digest, Route 53 public endpoint health checks, and a unified **Dracula-Sakura** theme (`vesperine`) generated from `github:vixygrey/vixygrey-linux-setup`'s `theme/palette.json`.
 
 Note on numbering: `ADR-0017` through `ADR-0020` were already accepted, so this decision is recorded as `ADR-0021`.
 
@@ -50,7 +50,7 @@ Verified directly against upstream `NixOS/nixpkgs` branch `nixos-26.11`:
   - State (SQLite DB + bare repos) lives in `/srv/soft-serve` with pinned UID/GID.
   - Access model: owner is admin; **one `soft-serve` user per device**, added as a read-write collaborator **only** on the repos that device needs (e.g. phone gets secrets repo + Obsidian vault, not `chezmoi`).
   - **Repository protection:** flake-managed server-side `pre-receive` hook (tested in CI against a throwaway bare repo) rejects non-fast-forward updates and ref deletions on the default branch for the secrets repo, Obsidian vault, and `chezmoi` dotfiles repo. Optional per-repo allowlisted `post-receive` mirror hook to GitHub (off by default).
-  - Welcome README in `soft-serve`'s `config` repo carries a small 🌸 banner and repo index.
+  - Welcome README in `soft-serve`'s `config` repo carries a small 🌙 banner and repo index.
   - Backups: `sqlite3 .backup` on the `soft-serve` SQLite DB + repo directories via nightly `rustic`.
   - All Forgejo units, `git.` web routes, Forgejo SMTP account/SSM parameters, and Forgejo admin rules are removed.
 - **Ente API only (`services.ente`, VPN-only at `photos-api.<domain>`):**
@@ -65,29 +65,29 @@ Verified directly against upstream `NixOS/nixpkgs` branch `nixos-26.11`:
 - **Linkding dropped:** Bookmarks live in the Obsidian vault (saved via web clipper); zero server component.
 - **CalDAV tasks (Stalwart `services.stalwart`):** No new service. Stalwart's RFC 4791 CalDAV serves VTODO task lists; create a default task list during provisioning and document CalDAV protocol/endpoints only (`ADR-0011`). Verify VTODO behavior against the pinned Stalwart 1.x release and record in `## Outcome`.
 - **Agent push notifications & desktop sync alerts (`ntfy` `desktop` user on `agents` & `alerts`):**
-  - Because `ntfy` validates access tokens in plaintext (only passwords are bcrypt), `/vixygrey-server/secrets/ntfy/desktop_token` is stored as an SSM `SecureString` and delivered via `services.ntfy-sh.environmentFile = "/run/secrets/ntfy.env"` (`NTFY_AUTH_TOKENS`), never entering Git or `/nix/store`. The owner's secret manager holds the client's copy. The `desktop` user holds write-only access strictly on `agents` and `alerts` (covering both AI harness notifications and `rclone bisync` timer failure alerts) and is individually revocable; the owner's phone user has read access.
-  - Convention: project-prefixed title; priorities `default` (done), `high` (needs input), `urgent` (failed); tags 🌸 `cherry_blossom` (done), ❓ (needs input), 🦇 `bat` (failed); optional click URL.
+  - Because `ntfy` validates access tokens in plaintext (only passwords are bcrypt), `/vesper-cloud/secrets/ntfy/desktop_token` is stored as an SSM `SecureString` and delivered via `services.ntfy-sh.environmentFile = "/run/secrets/ntfy.env"` (`NTFY_AUTH_TOKENS`), never entering Git or `/nix/store`. The owner's secret manager holds the client's copy. The `desktop` user holds write-only access strictly on `agents` and `alerts` (covering both AI harness notifications and `rclone bisync` timer failure alerts) and is individually revocable; the owner's phone user has read access.
+  - Convention: project-prefixed title; priorities `default` (done), `high` (needs input), `urgent` (failed); tags 🌙 `crescent_moon` (done), ❓ (needs input), 🦇 `bat` (failed); optional click URL.
 - **Atuin sync server (`services.atuin`, `18.26.0`, VPN-only at `atuin.<domain>`):**
   - Verified in `nixos-26.11`: `services.atuin` uses its own local PostgreSQL database (`database.createLocally = true`, `postgresql:///atuin?host=/run/postgresql`) on the shared `postgresql_16` instance, backed up nightly via `pg_dumpall`.
   - `openRegistration = false` after initial owner account registration.
   - Shell history is end-to-end encrypted on clients; the Atuin encryption key lives only on devices, in the owner's secret manager, and in the offline escrow runbook (`ADR-0019` crypt-key escrow).
-- **Weekly digest & unified Rust host binary (`yozakura`):**
-  - The host Rust binary (narrowed in `ADR-0020` from `ADR-0018` C3) is named **`yozakura`** with three subcommands: `yozakura secrets` (SSM -> tmpfs `/run/secrets`), `yozakura digest` (weekly Sunday evening UTC Markdown summary to ntfy topic `digest` with 🌸 tag), and `yozakura motd` (dynamic ANSI login status).
+- **Weekly digest & unified Rust host binary (`vesperine`):**
+  - The host Rust binary (narrowed in `ADR-0020` from `ADR-0018` C3) is named **`vesperine`** with three subcommands: `vesperine secrets` (SSM -> tmpfs `/run/secrets`), `vesperine digest` (weekly Sunday evening UTC Markdown summary to ntfy topic `digest` with 🌙 tag), and `vesperine motd` (dynamic ANSI login status).
   - Digest contents: last backup snapshot time/size + weekly `rustic`/`restic` verify result, `/` & `/srv` & `/nix/store` usage, wildcard & Stalwart cert expiry days, CloudWatch alarm states, Cost Explorer MTD cost & forecast highlighting AWS Marketplace / Bedrock (`H3`), S3 `BucketSizeBytes`, current NixOS generation & flake revision, and pending `flake.lock` PR status.
   - Read-only IAM additions on instance role: `ce:GetCostAndUsage`, `ce:GetCostForecast`, `cloudwatch:GetMetricData`, `cloudwatch:DescribeAlarms`.
-- **Route 53 health checks (`VixygreyServerHealthStack` in `us-east-1`):**
-  - CDK provisions a dedicated lightweight `VixygreyServerHealthStack` in `us-east-1` (where Route 53 publishes health-check CloudWatch metrics) owning three public health checks, CloudWatch alarms, and a `us-east-1` SNS topic subscribed to `alertEmail`: HTTPS `mail.<domain>/healthz/live` (unauthenticated Stalwart liveness probe allowlisted in Caddy), TCP `mail.<domain>:25`, and HTTPS `ntfy.<domain>/v1/health`.
+- **Route 53 health checks (`VesperCloudHealthStack` in `us-east-1`):**
+  - CDK provisions a dedicated lightweight `VesperCloudHealthStack` in `us-east-1` (where Route 53 publishes health-check CloudWatch metrics) owning three public health checks, CloudWatch alarms, and a `us-east-1` SNS topic subscribed to `alertEmail`: HTTPS `mail.<domain>/healthz/live` (unauthenticated Stalwart liveness probe allowlisted in Caddy), TCP `mail.<domain>:25`, and HTTPS `ntfy.<domain>/v1/health`.
 
-### 4. Dracula-Sakura Theme & Host Identity (`yozakura`)
+### 4. Dracula-Sakura Theme & Host Identity (`vesperine`)
 
 - **Single source of truth:** Pinned flake input `linux-setup = { url = "github:vixygrey/vixygrey-linux-setup"; flake = false; }` reading `theme/palette.json` (`bg #282a36`, `panel #323448`, `fg #f8f8f2`, `rose #ff9fe3`, `blush #ffc2ec`, `lilac #d4b2ff`, `mint #8af7cf`, `peach #ffcf93`, `red #ff7aa8`, `yellow #fff0a8`, `comment #8a88c7`). Every themed artifact is generated in Nix from this JSON; zero hard-coded colors.
-- **Host name:** `networking.hostName = "yozakura"`; prefixes CloudWatch alarms (`yozakura-*`), ntfy titles, and WireGuard peer comments.
+- **Host name:** `networking.hostName = "vesperine"`; prefixes CloudWatch alarms (`vesperine-*`), ntfy titles, and WireGuard peer comments.
 - **Themed surfaces:**
   - Admin shell via Home Manager reusing `dotfiles/.config/starship.toml`, `btop`, and `bat` Dracula-Sakura configs from the `linux-setup` flake input.
-  - Dynamic ANSI MOTD via `yozakura motd` (🌸 header, service up/down in rose/red, backup age, disk usage, generation; no images).
+  - Dynamic ANSI MOTD via `vesperine motd` (🌙 header, service up/down in rose/red, backup age, disk usage, generation; no images).
   - Proxy static HTML error pages (`403`, `404`, `502`, maintenance) generated from `palette.json` with zero external assets.
   - Miniflux custom CSS generated from `palette.json`.
-  - ntfy tag conventions (🌸 `cherry_blossom`, 🦇 `bat`, ❓).
+  - ntfy tag conventions (🌙 `crescent_moon`, 🦇 `bat`, ❓).
   - `soft-serve` welcome README banner and repo index.
 
 ### 5. Capacity & Instance Sizing (`NFR-RES-001`)
@@ -111,10 +111,12 @@ Verified directly against upstream `NixOS/nixpkgs` branch `nixos-26.11`:
 - **VPN required for personal sync:** Git (secrets, Obsidian vault, `chezmoi`), Ente photo backup, Miniflux RSS, and Atuin history sync require WireGuard up; when the tunnel is down, clients fail cleanly and retry without public fallback.
 - **100% native NixOS modules:** Dropping FreshRSS and Linkding removes the last OCI container requirements; `ADR-0018` C4 (`youki`) becomes N/A unless an OCI container is reintroduced later.
 - **Shared PostgreSQL:** One pinned `postgresql_16` instance serves Ente, Miniflux, and Atuin (one `pg_dumpall` backup, one major-version upgrade procedure).
-- **Single tested Rust host binary (`yozakura`):** Consolidates `secrets`, `digest`, and `motd` in `agent/`.
+- **Single tested Rust host binary (`vesperine`):** Consolidates `secrets`, `digest`, and `motd` in `agent/`.
 - **Cohesive theme without drift:** All colors derive from the pinned `vixygrey-linux-setup` `theme/palette.json` input.
 
 ## Outcome
+
+- **2026-12-11 (Pre-deployment naming cutover):** Adopted witchy/occult identifiers across the repository and AWS stacks: repository and project renamed to `vesper-cloud` (`VesperCloud*` stacks/roles, `/vesper-cloud/*` SSM), host/admin/CLI binary named `vesperine`, and success/digest icon/tag set to `🌙` (`crescent_moon`), while retaining the Dracula-Sakura palette from `github:vixygrey/vixygrey-linux-setup`.
 
 *(Pending verification items to record with dated evidence during Phases 2-5)*
 - **Stalwart 1.x CalDAV VTODO support (§3 / §6.1):** Verify VTODO task creation and sync on the pinned Stalwart 1.x release.

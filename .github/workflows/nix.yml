@@ -57,12 +57,12 @@ jobs:
       - name: Run nix flake check
         run: nix flake check --show-trace
 
-      - name: Build yozakura package via Nix
-        run: nix build .#yozakura --no-link
+      - name: Build vesperine package via Nix
+        run: nix build .#vesperine --no-link
   nix-build-and-deploy:
     name: Build ARM64 Closure, Sign to S3 Cache & Selfhost-Switch
     needs: [nix-check]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.YOZAKURA_DEPLOY_ENABLED == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.VESPERINE_DEPLOY_ENABLED == 'true'
     runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
@@ -98,7 +98,7 @@ jobs:
           nix copy --to "s3://${NIX_CACHE_BUCKET}?region=${AWS_REGION}" "${TOPLEVEL}"
 
           aws ssm put-parameter \
-            --name "/vixygrey-server/deploy/system-path" \
+            --name "/vesper-cloud/deploy/system-path" \
             --type String \
             --overwrite \
             --value "${TOPLEVEL}"

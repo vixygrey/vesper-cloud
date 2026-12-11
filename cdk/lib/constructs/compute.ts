@@ -51,10 +51,10 @@ export class ComputeConstruct extends Construct {
     const publicSubnet = vpc.publicSubnets[0];
 
     this.role = new iam.Role(this, 'InstanceRole', {
-      roleName: 'EC2-VixygreyServer-Role',
+      roleName: 'EC2-VesperCloud-Role',
       assumedBy: new iam.ServicePrincipal('ec2.amazonaws.com'),
       description:
-        'Least-privilege EC2 instance profile for yozakura (explicit S3 version-purge deny, Nix cache read-only, zero Bedrock access)',
+        'Least-privilege EC2 instance profile for vesperine (explicit S3 version-purge deny, Nix cache read-only, zero Bedrock access)',
       managedPolicies: [
         iam.ManagedPolicy.fromAwsManagedPolicyName('AmazonSSMManagedInstanceCore'),
       ],
@@ -117,7 +117,7 @@ export class ComputeConstruct extends Construct {
       }),
     );
 
-    // Dual-ARN SSM grant scoped strictly to runtime secrets prefix (/vixygrey-server/secrets)
+    // Dual-ARN SSM grant scoped strictly to runtime secrets prefix (/vesper-cloud/secrets)
     this.role.addToPolicy(
       new iam.PolicyStatement({
         sid: 'ReadSelfhostRuntimeSecrets',
@@ -161,7 +161,7 @@ export class ComputeConstruct extends Construct {
       this.role.addToPolicy(stmt);
     }
 
-    // CloudWatch custom heartbeat & disk metrics scoped strictly to VixygreyServer namespace
+    // CloudWatch custom heartbeat & disk metrics scoped strictly to VesperCloud namespace
     this.role.addToPolicy(
       new iam.PolicyStatement({
         sid: 'PublishSelfhostCloudWatchMetrics',
@@ -176,7 +176,7 @@ export class ComputeConstruct extends Construct {
       }),
     );
 
-    // Read-only telemetry for the weekly yozakura digest (Cost Explorer + CloudWatch, ADR-0021 §6.4)
+    // Read-only telemetry for the weekly vesperine digest (Cost Explorer + CloudWatch, ADR-0021 §6.4)
     this.role.addToPolicy(
       new iam.PolicyStatement({
         sid: 'ReadDigestTelemetry',

@@ -3,10 +3,10 @@ import { HEALTH_STACK_REGION, HealthStack } from '../lib/health-stack';
 import { loadConfig } from '../lib/props';
 import { createTestApp } from './test-helpers';
 
-describe('VixygreyServerHealthStack (us-east-1)', () => {
+describe('VesperCloudHealthStack (us-east-1)', () => {
   const app = createTestApp();
   const config = loadConfig('config.example.json');
-  const stack = new HealthStack(app, 'VixygreyServerHealthStack', {
+  const stack = new HealthStack(app, 'VesperCloudHealthStack', {
     env: { account: config.accountId, region: HEALTH_STACK_REGION },
     config,
   });
@@ -16,7 +16,7 @@ describe('VixygreyServerHealthStack (us-east-1)', () => {
     expect(stack.region).toBe('us-east-1');
     template.resourceCountIs('AWS::SNS::Topic', 1);
     template.hasResourceProperties('AWS::SNS::Topic', {
-      TopicName: 'yozakura-health-alerts',
+      TopicName: 'vesperine-health-alerts',
     });
     template.hasResourceProperties('AWS::SNS::Subscription', {
       Protocol: 'email',
@@ -60,9 +60,9 @@ describe('VixygreyServerHealthStack (us-east-1)', () => {
     template.resourceCountIs('AWS::CloudWatch::Alarm', 3);
 
     for (const alarmName of [
-      'yozakura-health-mail-https',
-      'yozakura-health-mail-smtp',
-      'yozakura-health-ntfy-https',
+      'vesperine-health-mail-https',
+      'vesperine-health-mail-smtp',
+      'vesperine-health-ntfy-https',
     ]) {
       template.hasResourceProperties('AWS::CloudWatch::Alarm', {
         AlarmName: alarmName,

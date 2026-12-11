@@ -1,4 +1,4 @@
-# Repository Instructions (`vixygrey-server-setup`)
+# Repository Instructions (`vesper-cloud`)
 
 ## 1. Core Mandate: Security, Privacy, and Engineering Integrity
 
@@ -10,9 +10,9 @@
 
 This repository is **public**. Nothing committed to Git, included in commit messages, or written into Pull Requests may ever compromise the safety, security, or privacy of the live self-hosted cloud and gateway:
 
-- **Zero secrets or keys (and zero secrets in `/nix/store`):** Never commit private keys, WireGuard keys, restic passwords, tokens, SMTP credentials, or SSM parameter values, and never commit encrypted secret blobs (`sops-nix` or `agenix`) into this public repository. All server secrets live in AWS SSM Parameter Store (`/vixygrey-server/secrets/*` `SecureString`, isolated from CI-writable `/vixygrey-server/deploy/*`) and are materialized at runtime into tmpfs `/run/secrets` (`0400`) by `selfhost-secrets.service` (`NFR-SEC-008`). Never pass secret values into Nix module options that serialize into `/nix/store` (world-readable).
+- **Zero secrets or keys (and zero secrets in `/nix/store`):** Never commit private keys, WireGuard keys, restic passwords, tokens, SMTP credentials, or SSM parameter values, and never commit encrypted secret blobs (`sops-nix` or `agenix`) into this public repository. All server secrets live in AWS SSM Parameter Store (`/vesper-cloud/secrets/*` `SecureString`, isolated from CI-writable `/vesper-cloud/deploy/*`) and are materialized at runtime into tmpfs `/run/secrets` (`0400`) by `selfhost-secrets.service` (`NFR-SEC-008`). Never pass secret values into Nix module options that serialize into `/nix/store` (world-readable).
 - **Zero environment-identifying data:** Never commit real domain names, real AWS account IDs, Elastic IP addresses, Route 53 Hosted Zone IDs, private AMI IDs, personal email addresses, or private client device identifiers.
-- **Sanitized examples only:** Tracked configuration templates and examples (`cdk/config.example.json`, `nix/**`, `clients/**/*.example`, docs, and tests) must use placeholder values such as `example.com`, `123456789012`, `Z00000000000000000000`, `ami-0123456789abcdef0`, `vg-000000`, and `admin@example.com`.
+- **Sanitized examples only:** Tracked configuration templates and examples (`cdk/config.example.json`, `nix/**`, `clients/**/*.example`, docs, and tests) must use placeholder values such as `example.com`, `123456789012`, `Z00000000000000000000`, `ami-0123456789abcdef0`, `vc-000000`, and `admin@example.com`.
 - **Gitignore enforcement:** Real deployment configuration (`cdk/config.json`, `cdk/config.staging.json`, `cdk.context.json`, local `.secrets/` staging directories including `.secrets/clients/`, and `cdk.out/`) must remain gitignored and verified before staging or committing.
 - **Pre-commit and CI guards:** Install the repository pre-commit hook (`scripts/install-hooks.sh`) before making commits. Every PR must pass CI secret scanning (`gitleaks`), privacy placeholder checks, Nix checks (`nix fmt -- --check`, `statix check`, `deadnix`, `nix flake check`), lint/syntax validation, and CDK synthesis/tests.
 
@@ -29,11 +29,11 @@ This repository is **public**. Nothing committed to Git, included in commit mess
 
 ## 4. Canonical Naming and Runtime Conventions
 
-- **Project & Host identifiers:** Project `vixygrey-server` (stacks `VixygreyServerStack`, `VixygreyServerReplicaStack`, `VixygreyServerHealthStack`; role `EC2-VixygreyServer-Role`; SSM prefixes `/vixygrey-server/secrets/*` and `/vixygrey-server/deploy/*`; CloudWatch namespace `VixygreyServer`); host name **`yozakura`** (`networking.hostName = "yozakura"`, `nftables` table `inet yozakura`, CloudWatch alarms `yozakura-*`, ntfy titles, WireGuard peer comments, and Rust host binary `yozakura`).
-- **S3 bucket prefix:** Bucket names use a non-identifying `bucketPrefix` from `cdk/config.json` (e.g. `vg-000000` in examples) instead of the domain name, avoiding dotted bucket TLS issues and domain exposure.
+- **Project & Host identifiers:** Project `vesper-cloud` (stacks `VesperCloudStack`, `VesperCloudReplicaStack`, `VesperCloudHealthStack`; role `EC2-VesperCloud-Role`; SSM prefixes `/vesper-cloud/secrets/*` and `/vesper-cloud/deploy/*`; CloudWatch namespace `VesperCloud`); host name **`vesperine`** (`networking.hostName = "vesperine"`, `nftables` table `inet vesperine`, CloudWatch alarms `vesperine-*`, ntfy titles, WireGuard peer comments, and Rust host binary `vesperine`).
+- **S3 bucket prefix:** Bucket names use a non-identifying `bucketPrefix` from `cdk/config.json` (e.g. `vc-000000` in examples) instead of the domain name, avoiding dotted bucket TLS issues and domain exposure.
 - **Host OS, Theme & Service Runtime (`ADR-0020`, `ADR-0021`):** The host runs **NixOS** defined by `flake.nix` / `flake.lock` (pinned to stable `nixos-26.11`), built and signed in CI, pushed to `${bucketPrefix}-nix-cache`, and activated via SSM `Selfhost-Switch`. All 9 host services run as native systemd-sandboxed NixOS modules (`systemd-analyze security <= 4.0`, `NFR-SEC-007`) with zero OCI containers required. Every themed surface derives strictly from `theme/palette.json` in the pinned `github:vixygrey/vixygrey-linux-setup` flake input (zero hard-coded hex colors in `nix/`).
 - **Flake & Update Policy:** `system.autoUpgrade` stays disabled. Pin `nixpkgs` to the current stable branch in `flake.lock`; single-package version bumps use explicit documented overlays in `nix/pkgs/`. Updates arrive via weekly scheduled `flake.lock` PRs (or immediate advisory PRs) and Renovate PRs for CDK/Actions/Rust deps.
-- **Required Nix & Rust Tooling Checks:** Every change under `flake.nix` or `nix/` must pass `nix fmt -- --check` (`nixfmt`), `statix check`, `deadnix`, `nix flake check`, and the CI `soft-serve` `pre-receive` hook test; `agent/` (`yozakura`) must pass `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo deny check`, and `cargo audit`.
+- **Required Nix & Rust Tooling Checks:** Every change under `flake.nix` or `nix/` must pass `nix fmt -- --check` (`nixfmt`), `statix check`, `deadnix`, `nix flake check`, and the CI `soft-serve` `pre-receive` hook test; `agent/` (`vesperine`) must pass `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo deny check`, and `cargo audit`.
 ## 5. Specification Precedence and Architecture Reference Map
 
 When documents overlap, precedence is strictly defined as follows:
