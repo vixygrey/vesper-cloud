@@ -244,7 +244,7 @@ flowchart LR
     - Define `sftpgo.container` (`docker.io/drakkan/sftpgo:v2.7.6@sha256:...`, `--memory=128m`) backed by `${bucketPrefix}-cloud-drive` via IMDSv2 hop limit `2`, WebDAV enabled, admin credentials from SSM, and SMTP via `stalwart:587`.
   - **Verification:** `/web/admin` returns `404` off-VPN and loads on-VPN; WebDAV upload creates an object in `${bucketPrefix}-cloud-drive`.
 
-- [ ] **T3.2: Implement FreshRSS, Linkding, and VPN-Only Syncthing 2.x Quadlets** (`#17`)
+- [x] **T3.2: Implement FreshRSS, Linkding, and VPN-Only Syncthing 2.x Quadlets** (`#17`)
   - **Files:** `host/quadlets/freshrss.container`, `host/quadlets/linkding.container`, `host/quadlets/syncthing.container`, `host/config/syncthing/config.xml.tmpl`
   - **Traces:** `FR-SVC-006`, `FR-SVC-007`, `NFR-SEC-003`; SDS §4.7; ADR-0017
   - **Work:**
