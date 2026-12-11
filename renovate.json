@@ -23,6 +23,18 @@
         "Image=(?<depName>[^:\\s@]+):(?<currentValue>[^@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
       ],
       "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Track pinned non-apt host binaries in host/manifest/binaries.toml (NFR-SEC-005)",
+      "managerFilePatterns": [
+        "/^host/manifest/binaries\\.toml$/"
+      ],
+      "matchStrings": [
+        "repo = \"(?<depName>[^\"]+)\"\\nversion = \"(?<currentValue>[^\"]+)\""
+      ],
+      "datasourceTemplate": "github-releases",
+      "extractVersionTemplate": "^v?(?<version>.+)$"
     }
   ],
   "packageRules": [
@@ -36,6 +48,17 @@
         "patch"
       ],
       "groupName": "cdk-dependencies"
+    },
+    {
+      "description": "Group Rust host agent Cargo minor and patch updates",
+      "matchFileNames": [
+        "agent/Cargo.toml"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
+      "groupName": "agent-cargo-dependencies"
     },
     {
       "description": "Keep Forgejo on the v15 LTS track until deliberate major upgrade",
