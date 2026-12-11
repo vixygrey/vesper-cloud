@@ -1,0 +1,29 @@
+[Unit]
+Description=FreshRSS self-hosted RSS aggregator (SQLite + Google Reader API)
+Requires=selfhosted-network.service
+After=network-online.target selfhosted-network.service
+Wants=network-online.target
+OnFailure=notify-ntfy@%n.service
+
+[Container]
+ContainerName=freshrss
+Image=docker.io/freshrss/freshrss:1.31.0@sha256:31b0acfcb8e11600aa6ce697ff8d9d7ea620c85d766e5e764f487b433d20d066
+Network=selfhosted.network
+# Internal port :80, proxied exclusively by Caddy at rss.<domain>.
+Environment=TZ=UTC
+Environment=CRON_MIN=7,37
+Environment=ENABLE_ACCESS_LOG=0
+EnvironmentFile=/etc/vixygrey-server/secrets/freshrss.env
+Volume=/srv/freshrss/data:/var/www/FreshRSS/data
+Volume=/srv/freshrss/extensions:/var/www/FreshRSS/extensions
+NoNewPrivileges=true
+DropCapability=ALL
+AddCapability=CHOWN DAC_OVERRIDE FOWNER NET_BIND_SERVICE SETGID SETUID
+PodmanArgs=--memory=128m
+
+[Service]
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
