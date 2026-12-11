@@ -1,0 +1,19 @@
+[Interface]
+Address = 10.8.0.1/24
+ListenPort = 51820
+PrivateKey = ${WG_SERVER_PRIVATE_KEY}
+
+# Peer 1: Phone (CalyxOS)
+[Peer]
+PublicKey = ${WG_PEER_PHONE_PUBKEY}
+AllowedIPs = 10.8.0.2/32
+
+# Peer 2: Desktop
+[Peer]
+PublicKey = ${WG_PEER_DESKTOP_PUBKEY}
+AllowedIPs = 10.8.0.3/32
+
+# Peer 3: Spare / Recovery
+[Peer]
+PublicKey = ${WG_PEER_SPARE_PUBKEY}
+AllowedIPs = 10.8.0.4/32

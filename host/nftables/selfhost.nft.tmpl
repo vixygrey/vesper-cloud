@@ -1,0 +1,56 @@
+# vixygrey-server host firewall (FR-NET-002, SDS §3.2)
+# Intentionally flushes ONLY table inet vixygrey_server (never global "flush ruleset")
+# so Podman/netavark dynamic tables survive systemctl reload nftables.
+
+table inet vixygrey_server
+delete table inet vixygrey_server
+
+table inet vixygrey_server {
+  chain input {
+    type filter hook input priority 0; policy drop;
+
+    ct state established,related accept
+    ct state invalid drop
+    iifname "lo" accept
+
+    # WireGuard VPN peers (10.8.0.0/24): host sshd, Blocky DNS, Syncthing, Caddy admin
+    iifname "wg0" ip saddr 10.8.0.0/24 accept
+
+    # Podman containers: ONLY internal aardvark-dns on the bridge gateway
+    # (containers are blocked from reaching host sshd or 10.8.0.1 admin listeners)
+    iifname "podman*" ip daddr 10.89.0.1 udp dport 53 accept
+    iifname "podman*" ip daddr 10.89.0.1 tcp dport 53 accept
+
+    # Public host-served port: WireGuard UDP 51820 only
+    # (all public TCP services are published Podman containers DNAT'd into forward)
+    iifname "${UPLINK_IFACE}" udp dport 51820 accept
+
+    # Essential IPv4 ICMP
+    ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded } limit rate 10/second accept
+  }
+
+  chain forward {
+    type filter hook forward priority 0; policy drop;
+
+    ct state established,related accept
+    ct state invalid drop
+
+    # Public inbound TCP to published Podman containers (netavark DNATs in prerouting -> enters forward)
+    iifname "${UPLINK_IFACE}" meta l4proto tcp ct status dnat ct original proto-dst { 25, 80, 443, 465, 587, 993 } accept
+    iifname "${UPLINK_IFACE}" meta l4proto tcp ct status dnat ct original proto-dst 22 ct state new limit rate 15/minute burst 30 packets accept
+
+    # VPN peers: egress to Internet and access to published containers (e.g. Caddy on 10.8.0.1:443)
+    iifname "wg0" ip saddr 10.8.0.0/24 accept
+
+    # Container outbound egress (ACME, DoH upstreams, SES relay, S3 gateway endpoint)
+    iifname "podman*" accept
+  }
+
+  chain postrouting {
+    type nat hook postrouting priority srcnat; policy accept;
+
+    # Masquerade VPN client traffic ONLY when exiting the uplink ENI
+    # (NEVER on wg0 or podman*, preserving 10.8.0.x source IP when VPN peers reach Caddy)
+    ip saddr 10.8.0.0/24 oifname "${UPLINK_IFACE}" masquerade
+  }
+}
