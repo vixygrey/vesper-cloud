@@ -38,6 +38,7 @@ export interface SelfhostConfig {
   readonly vpnPeers: readonly VpnPeerConfig[];
   readonly createEnteS3IamUser: boolean;
   readonly createStalwartIamUsers: boolean;
+  readonly createPhoneDriveIamUser: boolean;
   readonly dmarcPolicy: DmarcPolicy;
   readonly enableMailDnsRecords: boolean;
   readonly amiId: string;
@@ -315,8 +316,8 @@ export function validateConfig(raw: unknown): SelfhostConfig {
 
   const createEnteS3IamUser = optionalBoolean(obj, 'createEnteS3IamUser', false);
   const createStalwartIamUsers = optionalBoolean(obj, 'createStalwartIamUsers', false);
+  const createPhoneDriveIamUser = optionalBoolean(obj, 'createPhoneDriveIamUser', false);
   const enableMailDnsRecords = optionalBoolean(obj, 'enableMailDnsRecords', true);
-
   const dmarcRaw = obj.dmarcPolicy === undefined ? 'none' : obj.dmarcPolicy;
   if (
     typeof dmarcRaw !== 'string' ||
@@ -374,6 +375,7 @@ export function validateConfig(raw: unknown): SelfhostConfig {
     vpnPeers,
     createEnteS3IamUser,
     createStalwartIamUsers,
+    createPhoneDriveIamUser,
     dmarcPolicy,
     enableMailDnsRecords,
     amiId,

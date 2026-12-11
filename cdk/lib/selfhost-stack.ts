@@ -8,7 +8,7 @@ import { MonitoringConstruct } from './constructs/monitoring';
 import { NetworkingConstruct } from './constructs/networking';
 import { NixCacheConstruct } from './constructs/nix-cache';
 import { SecretsConstruct } from './constructs/secrets';
-import { SsoBedrockConstruct } from './constructs/sso-bedrock';
+import { SsoDeviceAccessConstruct } from './constructs/sso-device-access';
 import { StorageConstruct } from './constructs/storage';
 import { SelfhostConfig } from './props';
 export interface SelfhostStackProps extends cdk.StackProps {
@@ -25,7 +25,7 @@ export class SelfhostStack extends cdk.Stack {
   public readonly deploy: DeployConstruct;
   public readonly monitoring: MonitoringConstruct;
   public readonly budgets: BudgetsConstruct;
-  public readonly ssoBedrock?: SsoBedrockConstruct;
+  public readonly ssoDeviceAccess?: SsoDeviceAccessConstruct;
   constructor(scope: Construct, id: string, props: SelfhostStackProps) {
     super(scope, id, props);
 
@@ -41,6 +41,7 @@ export class SelfhostStack extends cdk.Stack {
       hostedZoneId: this.dnsMail.hostedZone.hostedZoneId,
       entePhotosBucket: this.storage.entePhotosBucket,
       mailBlobsBucket: this.storage.mailBlobsBucket,
+      driveBucket: this.storage.driveBucket,
     });
     this.compute = new ComputeConstruct(this, 'Compute', {
       config: props.config,
@@ -65,7 +66,7 @@ export class SelfhostStack extends cdk.Stack {
     });
 
     if (props.config.ssoInstanceArn) {
-      this.ssoBedrock = new SsoBedrockConstruct(this, 'SsoBedrock', {
+      this.ssoDeviceAccess = new SsoDeviceAccessConstruct(this, 'SsoDeviceAccess', {
         config: props.config,
         ssoInstanceArn: props.config.ssoInstanceArn,
       });

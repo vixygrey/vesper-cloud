@@ -48,8 +48,8 @@ export interface SecretsConstructProps {
   readonly hostedZoneId: string;
   readonly entePhotosBucket: s3.IBucket;
   readonly mailBlobsBucket: s3.IBucket;
+  readonly driveBucket: s3.IBucket;
 }
-
 export function buildAcmeDns01Statements(hostedZoneId: string): iam.PolicyStatement[] {
   const zoneArn = `arn:aws:route53:::hostedzone/${hostedZoneId}`;
   return [
@@ -116,13 +116,12 @@ export class SecretsConstruct extends Construct {
   public readonly enteS3User?: iam.User;
   public readonly stalwartS3User?: iam.User;
   public readonly stalwartAcmeUser?: iam.User;
+  public readonly phoneDriveUser?: iam.User;
 
   constructor(scope: Construct, id: string, props: SecretsConstructProps) {
     super(scope, id);
 
-    const { config, hostedZoneId, entePhotosBucket, mailBlobsBucket } = props;
-
-    // Access keys are created outside CloudFormation by scripts/seed-secrets.sh so secrets never enter CFN state.
+    const { config, hostedZoneId, entePhotosBucket, mailBlobsBucket, driveBucket } = props;
     this.sesSmtpUser = new iam.User(this, 'SesSmtpRelayUser', {
       userName: `${PROJECT_NAME}-ses-smtp-relay`,
     });
@@ -160,6 +159,43 @@ export class SecretsConstruct extends Construct {
       for (const stmt of buildAcmeDns01Statements(hostedZoneId)) {
         this.stalwartAcmeUser.addToPolicy(stmt);
       }
+    }
+
+    // Documented mobile fallback exception (ADR-0019): strictly scoped to DriveSync on driveBucket only.
+    // Zero archive access, zero replica access, access key created outside CloudFormation & rotated every 90d.
+    if (config.createPhoneDriveIamUser) {
+      this.phoneDriveUser = new iam.User(this, 'PhoneDriveFallbackUser', {
+        userName: `${PROJECT_NAME}-phone-drive`,
+      });
+      this.phoneDriveUser.addToPolicy(
+        new iam.PolicyStatement({
+          sid: 'PhoneDriveBucketList',
+          effect: iam.Effect.ALLOW,
+          actions: ['s3:ListBucket', 's3:ListBucketMultipartUploads'],
+          resources: [driveBucket.bucketArn],
+        }),
+      );
+      this.phoneDriveUser.addToPolicy(
+        new iam.PolicyStatement({
+          sid: 'PhoneDriveObjectRw',
+          effect: iam.Effect.ALLOW,
+          actions: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload'],
+          resources: [`${driveBucket.bucketArn}/*`],
+        }),
+      );
+      this.phoneDriveUser.addToPolicy(
+        new iam.PolicyStatement({
+          sid: 'PhoneDriveDenyVersionPurgeAndBucketMutation',
+          effect: iam.Effect.DENY,
+          actions: [
+            's3:DeleteObjectVersion',
+            's3:PutBucket*',
+            's3:PutLifecycleConfiguration',
+            's3:PutBucketVersioning',
+          ],
+          resources: [driveBucket.bucketArn, `${driveBucket.bucketArn}/*`],
+        }),
+      );
     }
   }
 }

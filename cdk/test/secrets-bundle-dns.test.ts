@@ -84,6 +84,56 @@ describe('SecretsConstruct and DnsMailConstruct', () => {
     });
   });
 
+  test('optional phone-drive fallback IAM user is created only when enabled and strictly scoped to DriveSync with zero archive or replica access', () => {
+    const template = synthWithOverrides({ createPhoneDriveIamUser: true });
+
+    template.resourceCountIs('AWS::IAM::User', 2);
+    template.resourceCountIs('AWS::IAM::AccessKey', 0);
+    template.hasResourceProperties('AWS::IAM::User', {
+      UserName: 'vixygrey-server-phone-drive',
+    });
+
+    const policies = template.findResources('AWS::IAM::Policy', {
+      Properties: {
+        Users: [{ Ref: Match.stringLikeRegexp('^SecretsPhoneDriveFallbackUser') }],
+      },
+    });
+    const matched = Object.values(policies);
+    expect(matched).toHaveLength(1);
+    const policyJson = JSON.stringify(matched[0]);
+
+    template.hasResourceProperties('AWS::IAM::Policy', {
+      Users: [{ Ref: Match.stringLikeRegexp('^SecretsPhoneDriveFallbackUser') }],
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Sid: 'PhoneDriveBucketList',
+            Effect: 'Allow',
+            Action: ['s3:ListBucket', 's3:ListBucketMultipartUploads'],
+          }),
+          Match.objectLike({
+            Sid: 'PhoneDriveObjectRw',
+            Effect: 'Allow',
+            Action: ['s3:AbortMultipartUpload', 's3:DeleteObject', 's3:GetObject', 's3:PutObject'],
+          }),
+          Match.objectLike({
+            Sid: 'PhoneDriveDenyVersionPurgeAndBucketMutation',
+            Effect: 'Deny',
+            Action: [
+              's3:DeleteObjectVersion',
+              's3:PutBucket*',
+              's3:PutBucketVersioning',
+              's3:PutLifecycleConfiguration',
+            ],
+          }),
+        ]),
+      },
+    });
+
+    expect(policyJson).not.toContain('ArchiveBucket');
+    expect(policyJson).not.toContain('drive-replica');
+    expect(policyJson).not.toContain('ente-photos-replica');
+  });
   test('DnsMailConstruct creates public A records strictly for exposure=public hostnames and omits all VPN/retired names', () => {
     const template = synthWithOverrides({ enableMailDnsRecords: false });
 

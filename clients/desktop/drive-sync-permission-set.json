@@ -1,0 +1,39 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "DriveSyncBucketList",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:ListBucketMultipartUploads"
+      ],
+      "Resource": "arn:aws:s3:::<bucket-prefix>-drive"
+    },
+    {
+      "Sid": "DriveSyncObjectRw",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:DeleteObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": "arn:aws:s3:::<bucket-prefix>-drive/*"
+    },
+    {
+      "Sid": "DriveSyncDenyVersionPurgeAndBucketMutation",
+      "Effect": "Deny",
+      "Action": [
+        "s3:DeleteObjectVersion",
+        "s3:PutBucket*",
+        "s3:PutLifecycleConfiguration",
+        "s3:PutBucketVersioning"
+      ],
+      "Resource": [
+        "arn:aws:s3:::<bucket-prefix>-drive",
+        "arn:aws:s3:::<bucket-prefix>-drive/*"
+      ]
+    }
+  ]
+}

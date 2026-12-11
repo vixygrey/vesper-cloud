@@ -41,6 +41,7 @@
   ],
   "createEnteS3IamUser": false,
   "createStalwartIamUsers": false,
+  "createPhoneDriveIamUser": false,
   "dmarcPolicy": "none",
   "enableMailDnsRecords": true,
   "amiId": "ami-0123456789abcdef0",

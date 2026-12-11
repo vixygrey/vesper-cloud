@@ -1,5 +1,11 @@
+import * as fs from 'fs';
+import * as path from 'path';
 import { Match, Template } from 'aws-cdk-lib/assertions';
-import { buildBedrockInvokePolicyDocument } from '../lib/constructs/sso-bedrock';
+import {
+  buildArchiveWritePolicyDocument,
+  buildBedrockInvokePolicyDocument,
+  buildDriveSyncPolicyDocument,
+} from '../lib/constructs/sso-device-access';
 import { loadConfig, SelfhostConfig } from '../lib/props';
 import { ReplicaStack } from '../lib/replica-stack';
 import { SelfhostStack } from '../lib/selfhost-stack';
@@ -180,24 +186,70 @@ describe('MonitoringConstruct, BudgetsConstruct, SsoBedrockConstruct, and Full S
     });
   });
 
-  test('SsoBedrockConstruct is omitted by default and synthesizes BedrockInvoke PermissionSet when ssoInstanceArn is configured', () => {
+  test('SsoDeviceAccessConstruct is omitted by default and synthesizes BedrockInvoke, DriveSync, and ArchiveWrite PermissionSets matching clients/desktop JSON exports', () => {
     const defaultApp = synthFullApp();
     defaultApp.mainTemplate.resourceCountIs('AWS::SSO::PermissionSet', 0);
 
     const ssoApp = synthFullApp({
       ssoInstanceArn: 'arn:aws:sso:::instance/ssoins-1234567890abcdef',
     });
-    ssoApp.mainTemplate.resourceCountIs('AWS::SSO::PermissionSet', 1);
+    ssoApp.mainTemplate.resourceCountIs('AWS::SSO::PermissionSet', 3);
+
+    const bedrockDoc = buildBedrockInvokePolicyDocument('123456789012', [
+      'us-west-2',
+      'us-east-1',
+      'us-east-2',
+    ]);
+    const driveDoc = buildDriveSyncPolicyDocument('vg-000000');
+    const archiveDoc = buildArchiveWritePolicyDocument('vg-000000');
+
     ssoApp.mainTemplate.hasResourceProperties('AWS::SSO::PermissionSet', {
       Name: 'BedrockInvoke',
       InstanceArn: 'arn:aws:sso:::instance/ssoins-1234567890abcdef',
       SessionDuration: 'PT8H',
-      InlinePolicy: buildBedrockInvokePolicyDocument('123456789012', [
-        'us-west-2',
-        'us-east-1',
-        'us-east-2',
-      ]),
+      InlinePolicy: bedrockDoc,
     });
+
+    ssoApp.mainTemplate.hasResourceProperties('AWS::SSO::PermissionSet', {
+      Name: 'DriveSync',
+      InstanceArn: 'arn:aws:sso:::instance/ssoins-1234567890abcdef',
+      SessionDuration: 'PT8H',
+      InlinePolicy: driveDoc,
+    });
+
+    ssoApp.mainTemplate.hasResourceProperties('AWS::SSO::PermissionSet', {
+      Name: 'ArchiveWrite',
+      InstanceArn: 'arn:aws:sso:::instance/ssoins-1234567890abcdef',
+      SessionDuration: 'PT4H',
+      InlinePolicy: archiveDoc,
+    });
+
+    // Verify explicit denies, s3:ListBucketMultipartUploads on ArchiveWrite, and zero replica access
+    const driveJson = JSON.stringify(driveDoc);
+    const archiveJson = JSON.stringify(archiveDoc);
+    expect(driveJson).toContain('s3:DeleteObjectVersion');
+    expect(driveJson).not.toContain('drive-replica');
+    expect(driveJson).not.toContain('-archive');
+    expect(archiveJson).toContain('s3:ListBucketMultipartUploads');
+    expect(archiveJson).toContain('s3:BypassGovernanceRetention');
+    expect(archiveJson).toContain('s3:PutObjectRetention');
+    expect(archiveJson).toContain('s3:DeleteObject*');
+    expect(archiveJson).not.toContain('drive-replica');
+    expect(archiveJson).not.toContain('ente-photos-replica');
+
+    // Exported multi-account JSON files under clients/desktop/ must stay strictly in sync
+    const repoRoot = path.resolve(__dirname, '../..');
+    const exportedDrive = JSON.parse(
+      fs.readFileSync(path.join(repoRoot, 'clients/desktop/drive-sync-permission-set.json'), 'utf8'),
+    ) as Record<string, unknown>;
+    const exportedArchive = JSON.parse(
+      fs.readFileSync(
+        path.join(repoRoot, 'clients/desktop/archive-write-permission-set.json'),
+        'utf8',
+      ),
+    ) as Record<string, unknown>;
+    expect(exportedDrive).toEqual(buildDriveSyncPolicyDocument('<bucket-prefix>'));
+    expect(exportedArchive).toEqual(buildArchiveWritePolicyDocument('<bucket-prefix>'));
   });
 
   test('SelfhostStack depends on ReplicaStack across regions', () => {
