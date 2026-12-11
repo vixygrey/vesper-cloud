@@ -118,4 +118,4 @@ High availability, collaborative office documents, CI runners on this host, anon
 
 ## License
 
-TBD.
+MIT. See [`LICENSE`](./LICENSE).
