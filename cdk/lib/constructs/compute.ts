@@ -176,6 +176,21 @@ export class ComputeConstruct extends Construct {
       }),
     );
 
+    // Read-only telemetry for the weekly yozakura digest (Cost Explorer + CloudWatch, ADR-0021 §6.4)
+    this.role.addToPolicy(
+      new iam.PolicyStatement({
+        sid: 'ReadDigestTelemetry',
+        effect: iam.Effect.ALLOW,
+        actions: [
+          'ce:GetCostAndUsage',
+          'ce:GetCostForecast',
+          'cloudwatch:GetMetricData',
+          'cloudwatch:DescribeAlarms',
+        ],
+        resources: ['*'],
+      }),
+    );
+
     // Custom flake-built NixOS ARM64 AMI with virtualisation.amazon-init.enable = false.
     // No UserData loader: all configuration updates arrive via CI binary cache + Selfhost-Switch.
     this.launchTemplate = new ec2.LaunchTemplate(this, 'LaunchTemplate', {

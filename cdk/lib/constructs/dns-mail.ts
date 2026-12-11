@@ -24,16 +24,19 @@ export class DnsMailConstruct extends Construct {
       domainName: config.domainName,
     });
 
-    // Phase 1: Always publish A records for every canonical service hostname so Caddy ACME works on day one.
-    this.serviceARecords = config.serviceHostnames.map((hostLabel) => {
-      const logicalId = `ARecord${hostLabel.replace(/[^a-zA-Z0-9]/g, 'Dash')}`;
-      return new route53.ARecord(this, logicalId, {
-        zone: this.hostedZone,
-        recordName: hostLabel,
-        ttl,
-        target: route53.RecordTarget.fromIpAddresses(elasticIpAddress),
+    // Publish Route 53 public A records strictly for exposure === 'public' hostnames (ADR-0021).
+    // VPN-only hostnames (git, rss, photos-api, atuin) exist exclusively in Blocky split-horizon DNS.
+    this.serviceARecords = config.serviceHostnames
+      .filter((entry) => entry.exposure === 'public')
+      .map((entry) => {
+        const logicalId = `ARecord${entry.name.replace(/[^a-zA-Z0-9]/g, 'Dash')}`;
+        return new route53.ARecord(this, logicalId, {
+          zone: this.hostedZone,
+          recordName: entry.name,
+          ttl,
+          target: route53.RecordTarget.fromIpAddresses(elasticIpAddress),
+        });
       });
-    });
 
     // Phase 2: Mail DNS records (MX, SPF, DMARC, SRV) and Amazon SES EmailIdentity (Easy DKIM + MAIL FROM).
     if (config.enableMailDnsRecords) {

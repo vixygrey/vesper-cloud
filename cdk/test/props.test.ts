@@ -22,10 +22,10 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.bucketPrefix).toBe('vg-000000');
     expect(cfg.awsRegion).toBe('us-west-2');
     expect(cfg.replicaRegion).toBe('us-east-2');
-    expect(cfg.serviceHostnames).toContain('git');
-    expect(cfg.serviceHostnames).toContain('ntfy');
-    expect(cfg.serviceHostnames).toContain('autoconfig');
-    expect(cfg.vpnPeers).toHaveLength(3);
+    expect(cfg.serviceHostnames).toContainEqual({ name: 'mail', exposure: 'public' });
+    expect(cfg.serviceHostnames).toContainEqual({ name: 'ntfy', exposure: 'public' });
+    expect(cfg.serviceHostnames).toContainEqual({ name: 'git', exposure: 'vpn' });
+    expect(cfg.serviceHostnames).toContainEqual({ name: 'atuin', exposure: 'vpn' });
     expect(cfg.dmarcPolicy).toBe('none');
     expect(cfg.enableMailDnsRecords).toBe(true);
     expect(cfg.amiId).toBe('ami-0123456789abcdef0');
@@ -131,17 +131,56 @@ describe('SelfhostConfig loading and validation', () => {
     );
   });
 
-  test('rejects duplicate, invalid, or incomplete serviceHostnames', () => {
+  test('rejects duplicate, invalid, retired, or mis-tagged serviceHostnames', () => {
     expect(() =>
-      validateConfig({ ...loadExampleRaw(), serviceHostnames: ['git', 'git', 'ntfy'] }),
+      validateConfig({
+        ...loadExampleRaw(),
+        serviceHostnames: [
+          { name: 'mail', exposure: 'public' },
+          { name: 'mail', exposure: 'public' },
+          { name: 'ntfy', exposure: 'public' },
+          { name: 'git', exposure: 'vpn' },
+          { name: 'rss', exposure: 'vpn' },
+          { name: 'photos-api', exposure: 'vpn' },
+          { name: 'atuin', exposure: 'vpn' },
+        ],
+      }),
     ).toThrow(/duplicate/);
 
     expect(() =>
-      validateConfig({ ...loadExampleRaw(), serviceHostnames: ['git', 'mail'] }),
-    ).toThrow(/must include core Phase 1 hostname "ntfy"/);
+      validateConfig({
+        ...loadExampleRaw(),
+        serviceHostnames: [
+          { name: 'mail', exposure: 'public' },
+          { name: 'ntfy', exposure: 'public' },
+          { name: 'git', exposure: 'public' },
+          { name: 'rss', exposure: 'vpn' },
+          { name: 'photos-api', exposure: 'vpn' },
+          { name: 'atuin', exposure: 'vpn' },
+        ],
+      }),
+    ).toThrow(/must include "git" tagged as "vpn"/);
 
     expect(() =>
-      validateConfig({ ...loadExampleRaw(), serviceHostnames: ['git', 'ntfy', 'bad.label'] }),
+      validateConfig({
+        ...loadExampleRaw(),
+        serviceHostnames: [
+          { name: 'mail', exposure: 'public' },
+          { name: 'ntfy', exposure: 'public' },
+          { name: 'git', exposure: 'vpn' },
+          { name: 'rss', exposure: 'vpn' },
+          { name: 'photos-api', exposure: 'vpn' },
+          { name: 'atuin', exposure: 'vpn' },
+          { name: 'files', exposure: 'vpn' },
+        ],
+      }),
+    ).toThrow(/retired hostname "files"/);
+
+    expect(() =>
+      validateConfig({
+        ...loadExampleRaw(),
+        serviceHostnames: [{ name: 'bad.label', exposure: 'public' }],
+      }),
     ).toThrow(/invalid DNS label/);
   });
 
@@ -153,7 +192,7 @@ describe('SelfhostConfig loading and validation', () => {
           {
             name: 'server-collision',
             address: '10.8.0.1/32',
-            publicKeySsmPath: '/vixygrey-server/wireguard/peer_x',
+            publicKeySsmPath: '/vixygrey-server/secrets/wireguard/peer_x',
           },
         ],
       }),
@@ -170,7 +209,7 @@ describe('SelfhostConfig loading and validation', () => {
           },
         ],
       }),
-    ).toThrow(/must start with "\/vixygrey-server\/wireguard\/"/);
+    ).toThrow(/must start with "\/vixygrey-server\/secrets\/wireguard\/"/);
 
     expect(() =>
       validateConfig({
@@ -179,12 +218,12 @@ describe('SelfhostConfig loading and validation', () => {
           {
             name: 'phone',
             address: '10.8.0.2/32',
-            publicKeySsmPath: '/vixygrey-server/wireguard/peer_phone',
+            publicKeySsmPath: '/vixygrey-server/secrets/wireguard/peer_phone',
           },
           {
             name: 'desktop',
             address: '10.8.0.2/32',
-            publicKeySsmPath: '/vixygrey-server/wireguard/peer_desktop',
+            publicKeySsmPath: '/vixygrey-server/secrets/wireguard/peer_desktop',
           },
         ],
       }),

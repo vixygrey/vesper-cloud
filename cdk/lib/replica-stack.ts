@@ -7,17 +7,42 @@ export interface ReplicaStackProps extends cdk.StackProps {
   readonly config: SelfhostConfig;
 }
 
+/**
+ * Cross-region S3 disaster-recovery replica stack in `replicaRegion` (us-east-2).
+ * Holds both encrypted photo and encrypted drive replicas with zero EC2 or device access (ADR-0012, ADR-0019).
+ */
 export class ReplicaStack extends cdk.Stack {
   public readonly photoReplicaBucket: s3.Bucket;
   public readonly photoReplicaBucketArn: string;
+  public readonly driveReplicaBucket: s3.Bucket;
+  public readonly driveReplicaBucketArn: string;
 
   constructor(scope: Construct, id: string, props: ReplicaStackProps) {
     super(scope, id, props);
 
-    const replicaBucketName = `${props.config.bucketPrefix}-ente-photos-replica`;
+    const photoReplicaName = `${props.config.bucketPrefix}-ente-photos-replica`;
+    const driveReplicaName = `${props.config.bucketPrefix}-drive-replica`;
 
-    this.photoReplicaBucket = new s3.Bucket(this, 'EntePhotosReplicaBucket', {
-      bucketName: replicaBucketName,
+    this.photoReplicaBucket = this.createReplicaBucket('EntePhotosReplicaBucket', photoReplicaName);
+    this.photoReplicaBucketArn = `arn:aws:s3:::${photoReplicaName}`;
+
+    this.driveReplicaBucket = this.createReplicaBucket('DriveReplicaBucket', driveReplicaName);
+    this.driveReplicaBucketArn = `arn:aws:s3:::${driveReplicaName}`;
+
+    new cdk.CfnOutput(this, 'PhotoReplicaBucketName', {
+      value: this.photoReplicaBucket.bucketName,
+      description: 'Cross-region S3 replica bucket for Ente encrypted photos',
+    });
+
+    new cdk.CfnOutput(this, 'DriveReplicaBucketName', {
+      value: this.driveReplicaBucket.bucketName,
+      description: 'Cross-region S3 replica bucket for rclone crypt encrypted drive',
+    });
+  }
+
+  private createReplicaBucket(id: string, bucketName: string): s3.Bucket {
+    return new s3.Bucket(this, id, {
+      bucketName,
       blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
       encryption: s3.BucketEncryption.S3_MANAGED,
       enforceSSL: true,
@@ -35,13 +60,6 @@ export class ReplicaStack extends cdk.Stack {
           abortIncompleteMultipartUploadAfter: cdk.Duration.days(7),
         },
       ],
-    });
-
-    this.photoReplicaBucketArn = `arn:aws:s3:::${replicaBucketName}`;
-
-    new cdk.CfnOutput(this, 'PhotoReplicaBucketName', {
-      value: this.photoReplicaBucket.bucketName,
-      description: 'Cross-region S3 replica bucket for Ente encrypted photos',
     });
   }
 }
