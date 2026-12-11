@@ -4,39 +4,49 @@ import * as iam from 'aws-cdk-lib/aws-iam';
 import * as s3 from 'aws-cdk-lib/aws-s3';
 import { Construct } from 'constructs';
 import { CLOUDWATCH_NAMESPACE, PROJECT_NAME, SelfhostConfig, SSM_PREFIX } from '../props';
-import { buildAcmeDns01Statements, SSM_CONFIG_PATHS } from './secrets';
+import { buildAcmeDns01Statements } from './secrets';
 
 export const UBUNTU_2404_ARM64_AMI_SSM_PARAM =
   '/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id';
 
-// Official AWS CLI v2 PGP signing key fingerprint (verified before executing installer).
-export const AWS_CLI_PGP_FINGERPRINT = 'FB5DB77FD5C118B80511ADA8A6310ACC4672475C';
+export const AGENT_BINARY_PATH = '/usr/local/bin/vixygrey-agent';
+export const AGENT_URL_TAG_KEY = 'VixygreyAgentUrl';
+export const AGENT_SHA256_TAG_KEY = 'VixygreyAgentSha256';
 
+// Constant zero-AWS-CLI UserData (ADR-0018 C3, FR-INFRA-005, FR-HOST-001).
+// Reads VixygreyAgentUrl and VixygreyAgentSha256 from IMDSv2 instance metadata tags,
+// verifies SHA-256 fail-closed before installing /usr/local/bin/vixygrey-agent, then
+// invokes vixygrey-agent bundle fetch and host/bootstrap.sh.
 export const CONSTANT_USER_DATA_SCRIPT = `#!/usr/bin/env bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq unzip jq curl gnupg ca-certificates
-
-if ! command -v aws >/dev/null 2>&1; then
-  AWS_CLI_GPG_FPR="${AWS_CLI_PGP_FINGERPRINT}"
-  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip" -o /tmp/awscliv2.zip
-  curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip.sig" -o /tmp/awscliv2.zip.sig
-  gpg --batch --keyserver hkps://keys.openpgp.org --recv-keys "\${AWS_CLI_GPG_FPR}" \\
-    || gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "\${AWS_CLI_GPG_FPR}"
-  gpg --batch --verify /tmp/awscliv2.zip.sig /tmp/awscliv2.zip
-  unzip -q -o /tmp/awscliv2.zip -d /tmp
-  /tmp/aws/install --update
-  rm -rf /tmp/aws /tmp/awscliv2.zip /tmp/awscliv2.zip.sig
-fi
+apt-get install -y -qq curl ca-certificates
 
 IMDS_TOKEN="$(curl -fsS -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")"
-AWS_REGION="$(curl -fsS -H "X-aws-ec2-metadata-token: \${IMDS_TOKEN}" http://169.254.169.254/latest/meta-data/placement/region)"
+AGENT_URL="$(curl -fsS -H "X-aws-ec2-metadata-token: \${IMDS_TOKEN}" "http://169.254.169.254/latest/meta-data/tags/instance/${AGENT_URL_TAG_KEY}")"
+AGENT_SHA="$(curl -fsS -H "X-aws-ec2-metadata-token: \${IMDS_TOKEN}" "http://169.254.169.254/latest/meta-data/tags/instance/${AGENT_SHA256_TAG_KEY}")"
 
-BUNDLE_URI="$(aws ssm get-parameter --region "\${AWS_REGION}" --name ${SSM_CONFIG_PATHS.bundleS3Uri} --query 'Parameter.Value' --output text)"
-mkdir -p /opt/${PROJECT_NAME}/host
-aws s3 cp "\${BUNDLE_URI}" /opt/${PROJECT_NAME}/bundle.zip --region "\${AWS_REGION}"
-unzip -q -o /opt/${PROJECT_NAME}/bundle.zip -d /opt/${PROJECT_NAME}/host
+case "\${AGENT_URL}" in
+  https://*) ;;
+  *) echo "ERROR: ${AGENT_URL_TAG_KEY} must use https://" >&2; exit 1 ;;
+esac
+
+AGENT_BIN="${AGENT_BINARY_PATH}"
+if [[ ! -x "\${AGENT_BIN}" ]] || [[ "$(sha256sum "\${AGENT_BIN}" | awk '{print \$1}')" != "\${AGENT_SHA}" ]]; then
+  TMP_BIN="$(mktemp /tmp/vixygrey-agent.XXXXXX)"
+  curl -fsSL --proto '=https' --tlsv1.2 "\${AGENT_URL}" -o "\${TMP_BIN}"
+  ACTUAL_SHA="$(sha256sum "\${TMP_BIN}" | awk '{print \$1}')"
+  if [[ "\${ACTUAL_SHA}" != "\${AGENT_SHA}" ]]; then
+    rm -f "\${TMP_BIN}"
+    echo "ERROR: vixygrey-agent SHA-256 mismatch (expected \${AGENT_SHA}, got \${ACTUAL_SHA})" >&2
+    exit 1
+  fi
+  install -m 0755 -o root -g root "\${TMP_BIN}" "\${AGENT_BIN}"
+  rm -f "\${TMP_BIN}"
+fi
+
+"\${AGENT_BIN}" bundle fetch
 chmod +x /opt/${PROJECT_NAME}/host/bootstrap.sh
 /opt/${PROJECT_NAME}/host/bootstrap.sh
 `;
@@ -172,6 +182,7 @@ export class ComputeConstruct extends Construct {
       userData,
       requireImdsv2: true,
       httpPutResponseHopLimit: 2,
+      instanceMetadataTags: true,
       cpuCredits: ec2.CpuCredits.UNLIMITED,
       detailedMonitoring: false,
       blockDevices: [
@@ -208,6 +219,8 @@ export class ComputeConstruct extends Construct {
       tags: [
         { key: 'Name', value: PROJECT_NAME },
         { key: 'Project', value: PROJECT_NAME },
+        { key: AGENT_URL_TAG_KEY, value: props.config.agentUrl },
+        { key: AGENT_SHA256_TAG_KEY, value: props.config.agentSha256 },
       ],
     });
 

@@ -30,6 +30,8 @@ export interface SelfhostConfig {
   readonly createStalwartIamUsers: boolean;
   readonly dmarcPolicy: DmarcPolicy;
   readonly enableMailDnsRecords: boolean;
+  readonly agentUrl: string;
+  readonly agentSha256: string;
   readonly ssoInstanceArn?: string;
 }
 
@@ -51,6 +53,12 @@ const PEER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const VPN_PEER_CIDR_RE = /^10\.8\.0\.(\d{1,3})\/32$/;
 const SSM_WG_PREFIX = `${SSM_PREFIX}/wireguard/`;
 const SSO_INSTANCE_ARN_RE = /^arn:aws:sso:::instance\/ssoins-[a-zA-Z0-9]+$/;
+const HTTPS_URL_RE = /^https:\/\/[^\s]+$/;
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+export const DEFAULT_AGENT_URL =
+  'https://github.com/vixygrey/vixygrey-server-setup/releases/download/agent-v0.1.0/vixygrey-agent-aarch64-unknown-linux-musl';
+export const DEFAULT_AGENT_SHA256 =
+  '0000000000000000000000000000000000000000000000000000000000000000';
 const VALID_DMARC_POLICIES: Record<DmarcPolicy, true> = {
   none: true,
   quarantine: true,
@@ -279,6 +287,19 @@ export function validateConfig(raw: unknown): SelfhostConfig {
     throw new ConfigValidationError('"dmarcPolicy" must be one of "none", "quarantine", or "reject"');
   }
   const dmarcPolicy = dmarcRaw as DmarcPolicy;
+  const agentUrl =
+    obj.agentUrl === undefined ? DEFAULT_AGENT_URL : requireString(obj, 'agentUrl');
+  if (!HTTPS_URL_RE.test(agentUrl)) {
+    throw new ConfigValidationError('"agentUrl" must be an https:// URL');
+  }
+
+  const agentSha256 =
+    obj.agentSha256 === undefined
+      ? DEFAULT_AGENT_SHA256
+      : requireString(obj, 'agentSha256').toLowerCase();
+  if (!SHA256_HEX_RE.test(agentSha256)) {
+    throw new ConfigValidationError('"agentSha256" must be a 64-character hex SHA-256 digest');
+  }
 
   let ssoInstanceArn: string | undefined;
   if (obj.ssoInstanceArn !== undefined) {
@@ -307,6 +328,8 @@ export function validateConfig(raw: unknown): SelfhostConfig {
     createStalwartIamUsers,
     dmarcPolicy,
     enableMailDnsRecords,
+    agentUrl,
+    agentSha256,
     ssoInstanceArn,
   };
 }

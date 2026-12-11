@@ -3,7 +3,9 @@ import * as os from 'os';
 import * as path from 'path';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import {
-  AWS_CLI_PGP_FINGERPRINT,
+  AGENT_BINARY_PATH,
+  AGENT_SHA256_TAG_KEY,
+  AGENT_URL_TAG_KEY,
   CONSTANT_USER_DATA_SCRIPT,
   UBUNTU_2404_ARM64_AMI_SSM_PARAM,
 } from '../lib/constructs/compute';
@@ -35,6 +37,7 @@ describe('ComputeConstruct', () => {
         MetadataOptions: {
           HttpTokens: 'required',
           HttpPutResponseHopLimit: 2,
+          InstanceMetadataTags: 'enabled',
         },
         BlockDeviceMappings: [
           {
@@ -82,13 +85,27 @@ describe('ComputeConstruct', () => {
     template.resourceCountIs('AWS::EC2::EIPAssociation', 1);
   });
 
-  test('UserData is under 2 KB, verifies AWS CLI v2 PGP signature, and stays constant across host/ edits', () => {
-    expect(Buffer.byteLength(CONSTANT_USER_DATA_SCRIPT, 'utf8')).toBeLessThan(2048);
-    expect(CONSTANT_USER_DATA_SCRIPT).toContain(AWS_CLI_PGP_FINGERPRINT);
-    expect(CONSTANT_USER_DATA_SCRIPT).toContain('gpg --batch --verify');
-    expect(CONSTANT_USER_DATA_SCRIPT).toContain('/vixygrey-server/bundle/s3-uri');
+  test('EC2 instance attaches VixygreyAgentUrl and VixygreyAgentSha256 metadata tags', () => {
+    const config = loadConfig('config.example.json');
+    template.hasResourceProperties('AWS::EC2::Instance', {
+      Tags: Match.arrayWith([
+        { Key: AGENT_SHA256_TAG_KEY, Value: config.agentSha256 },
+        { Key: AGENT_URL_TAG_KEY, Value: config.agentUrl },
+      ]),
+    });
+  });
 
-    // Prove changing host/ bundle content changes ONLY the SSM bundle URI and never changes LaunchTemplate or EC2::Instance
+  test('UserData is under 2 KB, installs zero AWS CLI, verifies vixygrey-agent SHA-256 via IMDSv2 tags, and stays constant across host/ and agent tag edits', () => {
+    expect(Buffer.byteLength(CONSTANT_USER_DATA_SCRIPT, 'utf8')).toBeLessThan(2048);
+    expect(CONSTANT_USER_DATA_SCRIPT).not.toContain('awscli');
+    expect(CONSTANT_USER_DATA_SCRIPT).not.toMatch(/\baws\s+(ssm|s3)\b/);
+    expect(CONSTANT_USER_DATA_SCRIPT).toContain(`tags/instance/${AGENT_URL_TAG_KEY}`);
+    expect(CONSTANT_USER_DATA_SCRIPT).toContain(`tags/instance/${AGENT_SHA256_TAG_KEY}`);
+    expect(CONSTANT_USER_DATA_SCRIPT).toContain('sha256sum');
+    expect(CONSTANT_USER_DATA_SCRIPT).toContain(AGENT_BINARY_PATH);
+    expect(CONSTANT_USER_DATA_SCRIPT).toContain('bundle fetch');
+
+    // Prove changing host/ bundle content changes ONLY SSM bundle parameters and never changes LaunchTemplate or EC2::Instance
     const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'vixygrey-bundle-a-'));
     const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'vixygrey-bundle-b-'));
     try {
@@ -105,7 +122,7 @@ describe('ComputeConstruct', () => {
         });
         return {
           tpl: Template.fromStack(stack),
-          hash: stack.configBundle.asset.assetHash,
+          hash: stack.configBundle.bundleSha256,
         };
       };
 
@@ -117,6 +134,22 @@ describe('ComputeConstruct', () => {
       );
       expect(resA.tpl.findResources('AWS::EC2::Instance')).toEqual(
         resB.tpl.findResources('AWS::EC2::Instance'),
+      );
+
+      // Updating agentUrl / agentSha256 updates only Instance tags, keeping LaunchTemplate constant
+      const appUpdated = createTestApp();
+      const stackUpdated = new SelfhostStack(appUpdated, 'VixygreyServerStack', {
+        env: { account: config.accountId, region: config.awsRegion },
+        config: {
+          ...config,
+          agentUrl: 'https://github.com/vixygrey/vixygrey-server-setup/releases/download/agent-v0.2.0/vixygrey-agent-aarch64-unknown-linux-musl',
+          agentSha256: '1'.repeat(64),
+        },
+        hostDirPath: dirA,
+      });
+      const tplUpdated = Template.fromStack(stackUpdated);
+      expect(tplUpdated.findResources('AWS::EC2::LaunchTemplate')).toEqual(
+        resA.tpl.findResources('AWS::EC2::LaunchTemplate'),
       );
     } finally {
       fs.rmSync(dirA, { recursive: true, force: true });

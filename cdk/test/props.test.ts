@@ -201,5 +201,11 @@ describe('SelfhostConfig loading and validation', () => {
     expect(() => validateConfig({ ...loadExampleRaw(), ssoInstanceArn: 'arn:aws:iam::123:root' })).toThrow(
       ConfigValidationError,
     );
+    expect(() =>
+      validateConfig({ ...loadExampleRaw(), agentUrl: 'http://insecure.example.com/agent' }),
+    ).toThrow(ConfigValidationError);
+    expect(() => validateConfig({ ...loadExampleRaw(), agentSha256: 'not-a-sha256' })).toThrow(
+      ConfigValidationError,
+    );
   });
 });

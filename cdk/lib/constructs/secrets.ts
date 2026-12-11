@@ -40,6 +40,7 @@ export const SSM_SECRET_PATHS = {
 
 export const SSM_CONFIG_PATHS = {
   bundleS3Uri: `${SSM_PREFIX}/bundle/s3-uri`,
+  bundleSha256: `${SSM_PREFIX}/bundle/sha256`,
   hostEnv: `${SSM_PREFIX}/config/host-env`,
 } as const;
 

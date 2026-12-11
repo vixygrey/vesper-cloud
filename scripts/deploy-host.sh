@@ -2,8 +2,8 @@
 set -euo pipefail
 
 # Deploys CDK stack changes and triggers host bootstrap.sh via AWS SSM Run Command
-# without replacing the EC2 instance (UserData stays constant; /vixygrey-server/bundle/s3-uri updates).
-
+# without replacing the EC2 instance (UserData stays constant; host uses vixygrey-agent
+# with zero AWS CLI installed on the EC2 instance).
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG_FILE="config.json"
 DEPLOY_ALL=0
@@ -93,13 +93,15 @@ fi
 echo "==> Triggering non-replacing host config deploy on ${INSTANCE_ID} via SSM Run Command..."
 
 # shellcheck disable=SC2016
-REMOTE_COMMANDS="$(jq -nc --arg region "${AWS_REGION}" '[
+REMOTE_COMMANDS="$(jq -nc '[
   "set -euo pipefail",
-  ("BUNDLE_URI=$(aws ssm get-parameter --region " + $region + " --name /vixygrey-server/bundle/s3-uri --query Parameter.Value --output text)"),
-  "mkdir -p /opt/vixygrey-server/host",
-  ("aws s3 cp \"${BUNDLE_URI}\" /opt/vixygrey-server/bundle.zip --region " + $region),
-  "rm -rf /opt/vixygrey-server/host/*",
-  "unzip -q -o /opt/vixygrey-server/bundle.zip -d /opt/vixygrey-server/host",
+  "IMDS_TOKEN=\"$(curl -fsS -X PUT http://169.254.169.254/latest/api/token -H '\''X-aws-ec2-metadata-token-ttl-seconds: 21600'\'')\"",
+  "AGENT_URL=\"$(curl -fsS -H \"X-aws-ec2-metadata-token: ${IMDS_TOKEN}\" http://169.254.169.254/latest/meta-data/tags/instance/VixygreyAgentUrl)\"",
+  "AGENT_SHA=\"$(curl -fsS -H \"X-aws-ec2-metadata-token: ${IMDS_TOKEN}\" http://169.254.169.254/latest/meta-data/tags/instance/VixygreyAgentSha256)\"",
+  "case \"${AGENT_URL}\" in https://*) ;; *) echo \"ERROR: VixygreyAgentUrl must use https://\" >&2; exit 1 ;; esac",
+  "AGENT_BIN=/usr/local/bin/vixygrey-agent",
+  "if [[ ! -x \"${AGENT_BIN}\" ]] || [[ \"$(sha256sum \"${AGENT_BIN}\" | awk '\''{print $1}'\'')\" != \"${AGENT_SHA}\" ]]; then TMP_BIN=\"$(mktemp /tmp/vixygrey-agent.XXXXXX)\"; curl -fsSL --proto '\''=https'\'' --tlsv1.2 \"${AGENT_URL}\" -o \"${TMP_BIN}\"; ACTUAL_SHA=\"$(sha256sum \"${TMP_BIN}\" | awk '\''{print $1}'\'')\"; if [[ \"${ACTUAL_SHA}\" != \"${AGENT_SHA}\" ]]; then rm -f \"${TMP_BIN}\"; echo \"ERROR: vixygrey-agent SHA-256 mismatch\" >&2; exit 1; fi; install -m 0755 -o root -g root \"${TMP_BIN}\" \"${AGENT_BIN}\"; rm -f \"${TMP_BIN}\"; fi",
+  "\"${AGENT_BIN}\" bundle fetch",
   "chmod +x /opt/vixygrey-server/host/bootstrap.sh",
   "/opt/vixygrey-server/host/bootstrap.sh"
 ]')"
