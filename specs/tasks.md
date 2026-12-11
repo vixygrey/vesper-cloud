@@ -82,7 +82,7 @@ flowchart LR
     - Create public edge Security Group with exactly 8 IPv4 ingress rules: TCP `22, 25, 80, 443, 465, 587, 993` and UDP `51820` (no UDP `443`, no IPv6 rules).
   - **Verification:** CDK Jest assertions for 0 NAT gateways, 1 S3 Gateway Endpoint, retained EIP, and exact 8 ingress rules.
 
-- [ ] **T1.3: Implement `VixygreyServerReplicaStack` and `StorageConstruct` (5 Non-Identifying Buckets + CRR)** (`#6`)
+- [x] **T1.3: Implement `VixygreyServerReplicaStack` and `StorageConstruct` (5 Non-Identifying Buckets + CRR)** (`#6`)
   - **Files:** `cdk/lib/replica-stack.ts`, `cdk/lib/constructs/storage.ts`
   - **Traces:** `FR-STORAGE-001`, `FR-STORAGE-002`, `FR-STORAGE-003`; SDS §2.4; ADR-0009, ADR-0012
   - **Work:**
