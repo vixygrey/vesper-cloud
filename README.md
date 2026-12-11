@@ -29,7 +29,7 @@ A Graviton `t4g.medium` named **`yozakura`** runs a private flake-built **NixOS*
 
 See [`OVERVIEW.md §3`](./OVERVIEW.md#3-architecture-at-a-glance) for the architecture diagram.
 
-## Repository layout
+## Target repository layout *(implemented across Phase 0.5 and Phase 3.5)*
 
 ```text
 flake.nix / flake.lock   NixOS host flake (nixos-26.11 + vixygrey-linux-setup palette input)
@@ -46,7 +46,7 @@ docs/                    Operational runbooks (deploy, rollback, restore, crypt/
 
 - **Public edge (6 ports only):** TCP `25`, `443`, `465`, `587`, `993` and UDP `51820`. No public TCP `22` or `80`.
 - **VPN-only personal plane:** `soft-serve` (`10.8.0.1:22` + HTTPS Git), host `sshd` (`10.8.0.1:2222`), Blocky DNS (`10.8.0.1:53`), Miniflux, Ente API, Atuin, and all admin paths. VPN-only hostnames have zero public Route 53 records and do not appear in CT logs.
-- **Zero secrets in Git or `/nix/store`:** No `sops-nix` or `agenix`. Server secrets live in AWS SSM Parameter Store (`/vixygrey-server/*`) and materialize onto tmpfs `/run/secrets` (`0400`) via `yozakura secrets`.
+- **Zero secrets in Git or `/nix/store`:** No `sops-nix` or `agenix`. Server secrets live in AWS SSM Parameter Store (`/vixygrey-server/secrets/*`, isolated from CI-writable `/vixygrey-server/deploy/*`) and materialize onto tmpfs `/run/secrets` (`0400`) via `yozakura secrets`.
 - **Zero-knowledge client data:** Passwords/secrets, `rclone crypt` files/archives, Ente photos, and Atuin shell history are end-to-end encrypted on client devices; `yozakura` has zero IAM access to the drive or archive buckets.
 - **Immutable backup safety:** S3 buckets are versioned with explicit `Deny` on version deletion for the EC2 role; `<bucket-prefix>-archive` enforces 1-year S3 Object Lock (`GOVERNANCE`); photos and drive replicate cross-region to `us-east-2` with delete-marker replication off.
 - **Controlled pull deploys:** `system.autoUpgrade` is disabled. Weekly `flake.lock` PRs build on ARM64 CI runners, push signed closures to `<bucket-prefix>-nix-cache`, and switch via branch-locked GitHub OIDC + `Selfhost-Switch` with 10-generation rollback.

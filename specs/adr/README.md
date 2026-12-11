@@ -16,11 +16,11 @@ Each record captures one decision: the context, what was chosen, what was reject
 | [0010](0010-region-us-west-2.md) | Deploy in us-west-2 (Oregon) | D10 | Accepted |
 | [0011](0011-protocols-not-client-apps.md) | Document protocols and endpoints, not client apps | D11 | Accepted |
 | [0012](0012-photo-cross-region-replication.md) | Replicate the photo bucket to us-east-2 from day one | D12 | Accepted |
-| [0013](0013-phone-secrets-via-termux.md) | The phone reaches the secret manager through Termux and its CLI | D13 | Accepted |
+| [0013](0013-phone-secrets-via-termux.md) | The phone reaches the secret manager through Termux and its CLI | D13 | Accepted *(amended by ADR-0021)* |
 | [0014](0014-public-key-only-secrets-sync.md) | Secrets sync over public SSH with key-only authentication | D14 | Superseded by ADR-0021 |
 | [0015](0015-git-synced-secret-manager.md) | A Git-synced secret manager replaces Vaultwarden | — | Accepted *(amended by ADR-0021)* |
 | [0016](0016-split-horizon-dns-for-admin-access.md) | Split-horizon DNS gates admin access to the VPN | — | Accepted |
-| [0017](0017-pinned-image-digests-via-renovate.md) | Pin exact container versions and SHA256 digests updated via Renovate PRs | — | Accepted |
+| [0017](0017-pinned-image-digests-via-renovate.md) | Pin exact container versions and SHA256 digests updated via Renovate PRs | — | Accepted *(amended by ADR-0020)* |
 | [0018](0018-rust-tooling.md) | Prefer mature Rust components; adopt rustic and a Rust host agent; gate Ferron and youki | — | Accepted *(amended by ADR-0020)* |
 | [0019](0019-file-storage-rclone-s3.md) | Replace SFTPGo and Syncthing with client-side encrypted rclone direct to S3, and add an archive bucket | — | Accepted *(amended by ADR-0021)* |
 | [0020](0020-nixos-host.md) | NixOS host configured by a flake; AWS CDK for AWS resources; pull-based deploys from a CI-built binary cache | — | Accepted *(amended by ADR-0021)* |

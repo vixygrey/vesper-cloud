@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Date:** 2026-12-11
 - **Decision ID:** - (supersedes D7, D14; amends ADR-0015, ADR-0019, ADR-0020)
-- **Related:** ADR-0002, ADR-0007 *(superseded)*, ADR-0011, ADR-0013, ADR-0014 *(superseded)*, ADR-0015 *(amended)*, ADR-0016, ADR-0018, ADR-0019 *(amended)*, ADR-0020 *(amended)*; `FR-INFRA-003`, `FR-NET-003`, `FR-NET-004`, `FR-SVC-001`, `FR-SVC-004`, `FR-SVC-005`, `FR-SVC-006`, `FR-SVC-009`, `FR-SVC-010`, `FR-OPS-001`, `FR-OPS-002`, `FR-THEME-001`, `NFR-RES-001`; SDS §1-§5; OVERVIEW §1-§18
+- **Related:** ADR-0002, ADR-0007 *(superseded)*, ADR-0011, ADR-0013 *(amended)*, ADR-0014 *(superseded)*, ADR-0015 *(amended)*, ADR-0016, ADR-0017 *(amended)*, ADR-0018 *(C4 closed N/A)*, ADR-0019 *(amended)*, ADR-0020 *(amended)*; `FR-INFRA-003`, `FR-NET-003`, `FR-NET-004`, `FR-SVC-001`, `FR-SVC-004`, `FR-SVC-005`, `FR-SVC-006`, `FR-SVC-009`, `FR-OPS-001`, `FR-OPS-002`, `FR-THEME-001`, `NFR-RES-001`; SDS §1-§5; OVERVIEW §1-§18
 
 ## Context
 
@@ -26,8 +26,8 @@ Note on numbering: `ADR-0017` through `ADR-0020` were already accepted, so this 
   - **Public TCP `80` is removed.** All TLS certificates use ACME DNS-01 (`§2`). Verification notes: Thunderbird Autoconfig queries `https://autoconfig.<domain>/mail/config-v1.1.xml` first, and MTA-STS (RFC 8461) strictly mandates HTTPS. If a required mail client later demands plain HTTP autoconfig, reopen TCP `80` for `301` redirect only and record it in `## Outcome`.
 - **VPN-only listeners (on `10.8.0.1`, resolved exclusively by Blocky split-horizon DNS):**
   - `git.<domain>` -> `10.8.0.1:22` (`soft-serve` SSH) and proxy `:443` (`soft-serve` HTTPS Git on `127.0.0.1:23232` for HTTPS-only clients such as Obsidian mobile Git).
-  - `rss.<domain>` -> Miniflux (`127.0.0.1:8080`).
-  - `photos-api.<domain>` -> Ente `museum` API only (`127.0.0.1:8080`/`8082`).
+  - `rss.<domain>` -> Miniflux (`127.0.0.1:8081`; Stalwart HTTP owns `127.0.0.1:8080`, enforced by `nix/lib/ports.nix`).
+  - `photos-api.<domain>` -> Ente `museum` API only (`127.0.0.1:8082`).
   - `atuin.<domain>` -> Atuin sync server (`127.0.0.1:8888`).
   - `10.8.0.1:2222` -> **Host `sshd`** (admin only; moved off port `22` so `soft-serve` takes `10.8.0.1:22` cleanly).
   - `10.8.0.1:53` -> Blocky split-horizon DNS.
@@ -64,8 +64,8 @@ Verified directly against upstream `NixOS/nixpkgs` branch `nixos-26.11`:
   - Dracula-Sakura stylesheet applied idempotently to the owner's user via Miniflux API on each switch.
 - **Linkding dropped:** Bookmarks live in the Obsidian vault (saved via web clipper); zero server component.
 - **CalDAV tasks (Stalwart `services.stalwart`):** No new service. Stalwart's RFC 4791 CalDAV serves VTODO task lists; create a default task list during provisioning and document CalDAV protocol/endpoints only (`ADR-0011`). Verify VTODO behavior against the pinned Stalwart 1.x release and record in `## Outcome`.
-- **Agent push notifications (`ntfy` topic `agents`):**
-  - Write-only desktop token (stored in the owner's secret manager, never on the server); read access for owner's phone user.
+- **Agent push notifications & desktop sync alerts (`ntfy` `desktop` user on `agents` & `alerts`):**
+  - Because `ntfy` validates access tokens in plaintext (only passwords are bcrypt), `/vixygrey-server/secrets/ntfy/desktop_token` is stored as an SSM `SecureString` and delivered via `services.ntfy-sh.environmentFile = "/run/secrets/ntfy.env"` (`NTFY_AUTH_TOKENS`), never entering Git or `/nix/store`. The owner's secret manager holds the client's copy. The `desktop` user holds write-only access strictly on `agents` and `alerts` (covering both AI harness notifications and `rclone bisync` timer failure alerts) and is individually revocable; the owner's phone user has read access.
   - Convention: project-prefixed title; priorities `default` (done), `high` (needs input), `urgent` (failed); tags 🌸 `cherry_blossom` (done), ❓ (needs input), 🦇 `bat` (failed); optional click URL.
 - **Atuin sync server (`services.atuin`, `18.26.0`, VPN-only at `atuin.<domain>`):**
   - Verified in `nixos-26.11`: `services.atuin` uses its own local PostgreSQL database (`database.createLocally = true`, `postgresql:///atuin?host=/run/postgresql`) on the shared `postgresql_16` instance, backed up nightly via `pg_dumpall`.
@@ -75,8 +75,8 @@ Verified directly against upstream `NixOS/nixpkgs` branch `nixos-26.11`:
   - The host Rust binary (narrowed in `ADR-0020` from `ADR-0018` C3) is named **`yozakura`** with three subcommands: `yozakura secrets` (SSM -> tmpfs `/run/secrets`), `yozakura digest` (weekly Sunday evening UTC Markdown summary to ntfy topic `digest` with 🌸 tag), and `yozakura motd` (dynamic ANSI login status).
   - Digest contents: last backup snapshot time/size + weekly `rustic`/`restic` verify result, `/` & `/srv` & `/nix/store` usage, wildcard & Stalwart cert expiry days, CloudWatch alarm states, Cost Explorer MTD cost & forecast highlighting AWS Marketplace / Bedrock (`H3`), S3 `BucketSizeBytes`, current NixOS generation & flake revision, and pending `flake.lock` PR status.
   - Read-only IAM additions on instance role: `ce:GetCostAndUsage`, `ce:GetCostForecast`, `cloudwatch:GetMetricData`, `cloudwatch:DescribeAlarms`.
-- **Route 53 health checks:**
-  - CDK provisions three public health checks with CloudWatch alarms routed to the SNS alert topic: HTTPS `mail.<domain>` (`/.well-known/jmap`), TCP `mail.<domain>:25`, and HTTPS `ntfy.<domain>/v1/health`.
+- **Route 53 health checks (`VixygreyServerHealthStack` in `us-east-1`):**
+  - CDK provisions a dedicated lightweight `VixygreyServerHealthStack` in `us-east-1` (where Route 53 publishes health-check CloudWatch metrics) owning three public health checks, CloudWatch alarms, and a `us-east-1` SNS topic subscribed to `alertEmail`: HTTPS `mail.<domain>/healthz/live` (unauthenticated Stalwart liveness probe allowlisted in Caddy), TCP `mail.<domain>:25`, and HTTPS `ntfy.<domain>/v1/health`.
 
 ### 4. Dracula-Sakura Theme & Host Identity (`yozakura`)
 

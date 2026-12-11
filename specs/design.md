@@ -18,7 +18,7 @@
 | **Public Edge** | Internet -> Elastic IP (uplink ENI, e.g. `ens5`) | TCP `25`, `443` (TCP only; `mail.` public JMAP/DAV & `ntfy.` only), `465`, `587`, `993`; UDP `51820` (WireGuard). **No public TCP `22` or `80`.** | 1. AWS Security Group (6 rules, IPv4 only)<br>2. Native NixOS `networking.nftables` `input` allowlist<br>3. Reverse proxy public-path allowlists & wildcard DNS-01 TLS<br>4. Route 53 public health checks (`mail.` HTTPS/TCP25, `ntfy.` HTTPS) |
 | **VPN Plane** | WireGuard `wg0` (`10.8.0.0/24`, server `10.8.0.1`) | Host `sshd` (`10.8.0.1:2222`), `soft-serve` SSH (`10.8.0.1:22`), Blocky DNS (`10.8.0.1:53`), Reverse proxy VPN-only hosts (`git.`, `rss.`, `photos-api.`, `atuin.`) & admin paths (`remote_ip 10.8.0.0/24`) | 1. Encrypted WireGuard tunnel<br>2. Native `nftables` (`iifname "wg0" ip saddr 10.8.0.0/24 accept`)<br>3. Uplink-only masquerade (`oifname "${uplinkInterface}"`, preserving `10.8.0.x` to local services)<br>4. Socket bind address (`10.8.0.1`)<br>5. Blocky split-horizon DNS -> `10.8.0.1` (VPN-only names absent from Route 53)<br>6. Reverse proxy `@vpn remote_ip 10.8.0.0/24` |
 | **Host Loopback (`127.0.0.1`)** | 9 native NixOS systemd services | Reverse proxy -> upstreams (`127.0.0.1:*`); shared PostgreSQL (`/run/postgresql` for Ente, Miniflux, Atuin); internal SMTP `:587` to Stalwart (`ente@`); host alerts & digest -> `127.0.0.1:2586` (ntfy) | Systemd sandboxing (`ProtectSystem=strict`, `NoNewPrivileges`, exposure `<= 4.0`, `NFR-SEC-007`); `/run/secrets` tmpfs (`0400`, `NFR-SEC-008`); zero public container ports |
-| **AWS Control Plane & Direct Client S3** | IAM + VPC S3 Gateway Endpoint + IMDSv2 (host); direct HTTPS + `rclone crypt` (devices) | Host: S3 R/W on server buckets (`ente-photos`, `mail-blobs`, `ec2-backups`), read on `${bucketPrefix}-nix-cache`, SSM reads, Route 53 `_acme-challenge` TXT, CloudWatch metrics & read-only Cost Explorer/CloudWatch for weekly digest. Devices: Bedrock + encrypted S3 (`-drive`, `-archive`) via IAM Identity Center | `EC2-VixygreyServer-Role` has explicit `Deny` on S3 version deletion and **zero** access to `-drive`, `-drive-replica`, `-archive`, or `-ente-photos-replica`; IMDSv2 hop limit `2`; GitHub OIDC deploy role scoped strictly to `main` |
+| **AWS Control Plane & Direct Client S3** | IAM + VPC S3 Gateway Endpoint + IMDSv2 (host); direct HTTPS + `rclone crypt` (devices) | Host: S3 R/W on server buckets (`ente-photos`, `mail-blobs`, `ec2-backups`), read on `${bucketPrefix}-nix-cache`, SSM `/secrets` reads, Route 53 `_acme-challenge` TXT, CloudWatch metrics & read-only Cost Explorer/CloudWatch for weekly digest. Devices: Bedrock + encrypted S3 (`-drive`, `-archive`) via IAM Identity Center | `EC2-VixygreyServer-Role` has explicit `Deny` on S3 version deletion and **zero** access to `-drive`, `-drive-replica`, `-archive`, or `-ente-photos-replica`; IMDSv2 hop limit `1` (zero containers); GitHub OIDC deploy role scoped strictly to `main` |
 
 ```mermaid
 flowchart TB
@@ -42,7 +42,7 @@ flowchart TB
             SoftServeHttp["soft-serve HTTP (127.0.0.1:23232)"]
             StalwartHttp["Stalwart HTTP/DAV/JMAP (127.0.0.1:8080)"]
             EnteMuseum["Ente museum API (127.0.0.1:8082)"]
-            Miniflux["Miniflux RSS (127.0.0.1:8080)"]
+            Miniflux["Miniflux RSS (127.0.0.1:8081)"]
             Atuin["Atuin sync (127.0.0.1:8888)"]
             Ntfy["ntfy (127.0.0.1:2586)"]
             Postgres["PostgreSQL 16 (/run/postgresql)"]
@@ -116,11 +116,12 @@ Validation rules enforced in `loadConfig()`:
 ### 2.2 Multi-Stack Entrypoint (`cdk/bin/app.ts`)
 
 1. `VixygreyServerReplicaStack` in `env: { account: config.accountId, region: config.replicaRegion }` (`us-east-2`):
-   - Provisions `${config.bucketPrefix}-ente-photos-replica` and `${config.bucketPrefix}-drive-replica` (ADR-0012, ADR-0019).
+   - Provisions `${config.bucketPrefix}-ente-photos-replica` and `${config.bucketPrefix}-drive-replica` (`ADR-0012`, `ADR-0019`).
 2. `VixygreyServerStack` in `env: { account: config.accountId, region: config.awsRegion }` (`us-west-2`):
    - `mainStack.addDependency(replicaStack)` ensures both replica buckets exist before primary replication rules are attached.
-   - Composes the constructs described in §2.3 through §2.11.
-
+   - Composes the constructs described in §2.3 through §2.12.
+3. `VixygreyServerHealthStack` (`cdk/lib/health-stack.ts`) in `env: { account: config.accountId, region: 'us-east-1' }`:
+   - Provisions the 3 Route 53 public endpoint health checks, their `us-east-1` CloudWatch `HealthCheckStatus` alarms (Route 53 publishes health-check metrics strictly in `us-east-1`), and a `us-east-1` SNS alert topic subscribed to `config.alertEmail` (`ADR-0021`).
 ### 2.3 `NetworkingConstruct` (`cdk/lib/constructs/networking.ts`)
 
 - **VPC (`ec2.Vpc`):**
@@ -164,43 +165,44 @@ All five primary buckets enforce `BlockPublicAccess.BLOCK_ALL`, `BucketEncryptio
 - Neither `EC2-VixygreyServer-Role` nor device permission sets (`DriveSync`, `ArchiveWrite`, `phone-drive`) have any permissions on either replica bucket.
 ### 2.5 `SecretsConstruct` (`cdk/lib/constructs/secrets.ts`)
 
-#### SSM Parameter Store Schema (`/vixygrey-server/*`)
+#### SSM Parameter Store Schema (`/vixygrey-server/secrets/*` vs `/vixygrey-server/deploy/*`)
 
-Non-secret runtime parameters (`String`) managed by CDK / CI:
+Deploy parameters (`String`, CI-writable by the branch-locked GitHub OIDC role) are isolated under `/vixygrey-server/deploy/*`:
 - `/vixygrey-server/deploy/system-path`: Updated on every `main` Nix CI build (`nix.yml`) with the signed NixOS store path realized by `Selfhost-Switch`.
 
-All secrets live outside CDK and Git as `SecureString` parameters created by `scripts/seed-secrets.sh` and materialized onto tmpfs `/run/secrets/` (`0400`) by `yozakura secrets`:
+All runtime secrets live outside CDK and Git as `SecureString` parameters under `/vixygrey-server/secrets/*`, created by `scripts/seed-secrets.sh` and materialized onto tmpfs `/run/secrets/` (`0400`) by `yozakura secrets`:
 
 | SSM Parameter Path | Description | Consumer (`/run/secrets/...`) |
 |---|---|---|
-| `/vixygrey-server/wireguard/server_private_key` | WireGuard `wg0` server private key | `wg-server-private-key` |
-| `/vixygrey-server/wireguard/server_public_key` | WireGuard `wg0` server public key | Client profiles / verify |
-| `/vixygrey-server/wireguard/peer_phone_pubkey` | Phone (`10.8.0.2/32`) public key | `wireguard.nix` |
-| `/vixygrey-server/wireguard/peer_desktop_pubkey` | Desktop (`10.8.0.3/32`) public key | `wireguard.nix` |
-| `/vixygrey-server/wireguard/peer_spare_pubkey` | Spare (`10.8.0.4/32`) public key | `wireguard.nix` |
-| `/vixygrey-server/restic/password` | Shared `rustic`/`restic` repository password | `restic-password` |
-| `/vixygrey-server/soft-serve/admin_ssh_pubkey` | Owner admin SSH public key for `soft-serve` | `soft-serve.nix` |
-| `/vixygrey-server/ntfy/admin_password_hash` | Bcrypt hash for ntfy owner user (`read` on `alerts`, `digest`, `agents`) | `ntfy-server.yml` |
-| `/vixygrey-server/ntfy/server_password_hash` | Bcrypt hash for ntfy `server` user | `ntfy-server.yml` |
-| `/vixygrey-server/ntfy/server_token` | ntfy token (`tk_...`) bound to `server` (`alerts` + `digest`) | `ntfy-server.yml` + `yozakura` |
-| `/vixygrey-server/ntfy/agents_token_hash` | Token binding for desktop write-only `agents` topic (plaintext token lives ONLY in owner's secret manager, never on host) | `ntfy-server.yml` |
-| `/vixygrey-server/stalwart/admin_password` | Stalwart admin/recovery password | Stalwart declarative apply |
-| `/vixygrey-server/stalwart/api_key` | Stalwart management API key | Backup & provisioning |
-| `/vixygrey-server/stalwart/ses_smtp_user` | `ses-smtp-relay` IAM access key ID | `stalwart.env` |
-| `/vixygrey-server/stalwart/ses_smtp_password` | Region-derived SigV4 SES SMTP password | `stalwart.env` |
-| `/vixygrey-server/stalwart/s3_access_key` | Optional `stalwart-s3` key ID (`ADR-0009`) | `stalwart.env` |
-| `/vixygrey-server/stalwart/s3_secret_key` | Optional `stalwart-s3` secret key (`ADR-0009`) | `stalwart.env` |
-| `/vixygrey-server/stalwart/acme_access_key` | Optional `stalwart-acme` key ID (`ADR-0002`) | `stalwart.env` |
-| `/vixygrey-server/stalwart/acme_secret_key` | Optional `stalwart-acme` secret key (`ADR-0002`) | `stalwart.env` |
-| `/vixygrey-server/miniflux/admin_credentials` | `ADMIN_USERNAME` + `ADMIN_PASSWORD` env file | `miniflux-admin` (`adminCredentialsFile`) |
-| `/vixygrey-server/ente/db_password` | PostgreSQL `ente` role password | `ente-db.env` + `museum.yaml` |
-| `/vixygrey-server/ente/key_encryption` | Ente 32-byte base64 encryption key | `museum.yaml` |
-| `/vixygrey-server/ente/key_hash` | Ente 64-byte base64 hash key | `museum.yaml` |
-| `/vixygrey-server/ente/jwt_secret` | Ente 32-byte base64 JWT secret | `museum.yaml` |
-| `/vixygrey-server/ente/smtp_password` | Ente internal SMTP password (`ente@`) | `museum.yaml` + Stalwart plan |
-| `/vixygrey-server/ssh/host_ed25519_key` | Persisted host SSH Ed25519 private key | `ssh-host-ed25519-key` |
+| `/vixygrey-server/secrets/wireguard/server_private_key` | WireGuard `wg0` server private key | `wg-server-private-key` |
+| `/vixygrey-server/secrets/wireguard/server_public_key` | WireGuard `wg0` server public key | Client profiles / verify |
+| `/vixygrey-server/secrets/wireguard/peer_phone_pubkey` | Phone (`10.8.0.2/32`) public key | `wireguard.nix` |
+| `/vixygrey-server/secrets/wireguard/peer_desktop_pubkey` | Desktop (`10.8.0.3/32`) public key | `wireguard.nix` |
+| `/vixygrey-server/secrets/wireguard/peer_spare_pubkey` | Spare (`10.8.0.4/32`) public key | `wireguard.nix` |
+| `/vixygrey-server/secrets/restic/password` | Shared `rustic`/`restic` repository password | `restic-password` |
+| `/vixygrey-server/secrets/soft-serve/admin_ssh_pubkey` | Owner admin SSH public key for `soft-serve` | `soft-serve.nix` |
+| `/vixygrey-server/secrets/ntfy/admin_password_hash` | Bcrypt hash for ntfy owner user (`read` on `alerts`, `digest`, `agents`) | `ntfy.env` (`NTFY_AUTH_USERS`) |
+| `/vixygrey-server/secrets/ntfy/server_password_hash` | Bcrypt hash for ntfy `server` user | `ntfy.env` (`NTFY_AUTH_USERS`) |
+| `/vixygrey-server/secrets/ntfy/server_token` | Plaintext ntfy token (`tk_...`) bound to `server` (`alerts` + `digest`) | `ntfy.env` (`NTFY_AUTH_TOKENS`) + `yozakura` |
+| `/vixygrey-server/secrets/ntfy/desktop_password_hash` | Bcrypt hash for ntfy `desktop` user (required by ntfy before token binding) | `ntfy.env` (`NTFY_AUTH_USERS`) |
+| `/vixygrey-server/secrets/ntfy/desktop_token` | Plaintext ntfy token (`tk_...`) bound to `desktop` (`write-only` on `agents` & `alerts`; revocable; never in Git or `/nix/store`; client copy in owner's secret manager) | `ntfy.env` (`NTFY_AUTH_TOKENS`) |
+| `/vixygrey-server/secrets/stalwart/admin_password` | Stalwart admin/recovery password | Stalwart declarative apply |
+| `/vixygrey-server/secrets/stalwart/api_key` | Stalwart management API key | Backup & provisioning |
+| `/vixygrey-server/secrets/stalwart/ses_smtp_user` | `ses-smtp-relay` IAM access key ID | `stalwart.env` |
+| `/vixygrey-server/secrets/stalwart/ses_smtp_password` | Region-derived SigV4 SES SMTP password | `stalwart.env` |
+| `/vixygrey-server/secrets/stalwart/s3_access_key` | Optional `stalwart-s3` key ID (`ADR-0009`) | `stalwart.env` |
+| `/vixygrey-server/secrets/stalwart/s3_secret_key` | Optional `stalwart-s3` secret key (`ADR-0009`) | `stalwart.env` |
+| `/vixygrey-server/secrets/stalwart/acme_access_key` | Optional `stalwart-acme` key ID (`ADR-0002`) | `stalwart.env` |
+| `/vixygrey-server/secrets/stalwart/acme_secret_key` | Optional `stalwart-acme` secret key (`ADR-0002`) | `stalwart.env` |
+| `/vixygrey-server/secrets/miniflux/admin_credentials` | `ADMIN_USERNAME` + `ADMIN_PASSWORD` env file | `miniflux-admin` (`adminCredentialsFile`) |
+| `/vixygrey-server/secrets/ente/db_password` | PostgreSQL `ente` role password | `ente-db.env` + `museum.yaml` |
+| `/vixygrey-server/secrets/ente/key_encryption` | Ente 32-byte base64 encryption key | `museum.yaml` |
+| `/vixygrey-server/secrets/ente/key_hash` | Ente 64-byte base64 hash key | `museum.yaml` |
+| `/vixygrey-server/secrets/ente/jwt_secret` | Ente 32-byte base64 JWT secret | `museum.yaml` |
+| `/vixygrey-server/secrets/ente/smtp_password` | Ente internal SMTP password (`ente@`) | `museum.yaml` + Stalwart plan |
+| `/vixygrey-server/secrets/ssh/host_ed25519_key` | Persisted host SSH Ed25519 private key | `ssh-host-ed25519-key` |
 
-*(Client-only keys — `drive-crypt` password/salt, `archive-crypt` password/salt, desktop `agents` ntfy write token, and **Atuin** shell history encryption key — NEVER enter SSM or the EC2 host.)*
+*(Client-only encryption keys — `drive-crypt` password/salt, `archive-crypt` password/salt, and **Atuin** shell history encryption key — NEVER enter SSM or `yozakura`.)*
 #### Scoped IAM Users
 
 - `ses-smtp-relay`: Always created. Inline policy permitting `ses:SendRawEmail` and `ses:SendEmail` on `arn:aws:ses:${sesRegion}:${account}:identity/${domainName}`. Access keys are created outside CloudFormation by `scripts/seed-secrets.sh`, which derives the region-specific SigV4 SES SMTP password and uploads both to SSM.
@@ -225,10 +227,11 @@ Replaces the legacy `ConfigBundleConstruct` S3 asset bundle:
    - `s3:GetObject`, `s3:ListBucket` on `${bucketPrefix}-nix-cache` so `Selfhost-Switch` can realize CI-signed store paths.
 4. **Explicit S3 Version-Purge and Tamper Deny:**
    - `Effect: Deny` for `s3:DeleteObjectVersion`, `s3:PutBucketVersioning`, `s3:PutLifecycleConfiguration`, `s3:PutBucketPolicy`, `s3:DeleteBucket` on `${bucketPrefix}-{ente-photos,mail-blobs,ec2-backups}` and `/*`.
-5. **SSM Parameter Store Secrets (dual-ARN grant):**
+5. **SSM Parameter Store Secrets & Deploy Path (isolated prefixes):**
    - `ssm:GetParameter`, `ssm:GetParameters`, `ssm:GetParametersByPath` on **both**:
-     - `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server`
-     - `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/*`
+     - `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/secrets`
+     - `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/secrets/*`
+   - `ssm:GetParameter` strictly on `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/deploy/system-path` (for `Selfhost-Switch`).
    - `kms:Decrypt` on `*` conditioned on `kms:ViaService = ssm.${region}.amazonaws.com`.
 6. **Route 53 ACME DNS-01 (`ADR-0002`, `ADR-0021` — shared by Stalwart and Wildcard Proxy Cert):**
    - `route53:ChangeResourceRecordSets` on `arn:aws:route53:::hostedzone/${hostedZoneId}` with:
@@ -242,7 +245,7 @@ Replaces the legacy `ConfigBundleConstruct` S3 asset bundle:
 
 #### Launch Template, Instance, Custom NixOS AMI, and `/srv` Volume
 
-- **Launch Template:** `t4g.medium`, private flake-built NixOS ARM64 AMI (`ec2.MachineImage.genericLinux({ [config.awsRegion]: config.amiId })`), `requireImdsv2: true`, `httpPutResponseHopLimit: 2`, `creditSpecification: UNLIMITED`, encrypted **30 GB** `gp3` root volume (`deleteOnTermination: true`) for `/nix` and generations.
+- **Launch Template:** `t4g.medium`, private flake-built NixOS ARM64 AMI (`ec2.MachineImage.genericLinux({ [config.awsRegion]: config.amiId })`), `requireImdsv2: true`, **`httpPutResponseHopLimit: 1`** (tightened with zero OCI containers; raise to `2` only if an OCI container is ever introduced), `creditSpecification: UNLIMITED`, encrypted **30 GB** `gp3` root volume (`deleteOnTermination: true`) for `/nix` and generations.
 - **UserData:** Empty or constant (never evaluated as Nix config because `virtualisation.amazon-init.enable = false` is baked into the custom AMI). Day-to-day updates flow exclusively through `Selfhost-Switch` (§2.12, §3.1) with zero instance replacement.
 - **Instance Tags:** `Name: yozakura`, `Project: vixygrey-server`, `selfhost: server` (target tag for `Selfhost-Switch` SSM Run Command).
 - **Standalone `/srv` Data Volume (`ec2.Volume` + `ec2.CfnVolumeAttachment`):** 40 GB `gp3`, encrypted, `RemovalPolicy.RETAIN`, tagged `Name: yozakura-srv` and `DlmSnapshot: daily`, attached at `/dev/sdf`. NixOS formats it once with filesystem label `srv` (guarded oneshot if `blkid` finds no filesystem) and mounts it via `fileSystems."/srv" = { device = "/dev/disk/by-label/srv"; fsType = "ext4"; options = [ "defaults" "noatime" "nofail" ]; };`.
@@ -266,11 +269,11 @@ Replaces the legacy `ConfigBundleConstruct` S3 asset bundle:
   2. `yozakura-status-check-instance`: `StatusCheckFailed_Instance` (period 1 min, eval 3, >= 1) -> SNS.
   3. `yozakura-cpu-surplus-credits`: `CPUSurplusCreditsCharged` (period 5 min, eval 1, > 0) -> SNS.
   4. `yozakura-backup-heartbeat`: `VixygreyServer` / `BackupSuccess` (`Maximum`, period 26 h, eval 1, < 1, `TreatMissingData.BREACHING`) -> SNS.
-- **Route 53 Public Endpoint Health Checks (`FR-OPS-002`, `ADR-0021` §6.5):**
-  1. `yozakura-health-mail-https`: HTTPS check on `mail.${domainName}:443` path `/.well-known/jmap` -> CloudWatch `HealthCheckStatus < 1` alarm -> SNS.
-  2. `yozakura-health-mail-smtp`: TCP check on `mail.${domainName}:25` -> CloudWatch `HealthCheckStatus < 1` alarm -> SNS.
-  3. `yozakura-health-ntfy-https`: HTTPS check on `ntfy.${domainName}:443` path `/v1/health` -> CloudWatch `HealthCheckStatus < 1` alarm -> SNS.
-  *(Note: Route 53 health-check metrics are published in `us-east-1`; CDK provisions a lightweight `us-east-1` health-alarm stack or cross-region alarm construct routing alerts to `alertEmail` / SNS.)*
+- **Route 53 Public Endpoint Health Checks (`VixygreyServerHealthStack` in `us-east-1`, `cdk/lib/health-stack.ts`, `FR-OPS-002`):**
+  - Dedicated `us-east-1` stack owning a `us-east-1` SNS topic subscribed to `config.alertEmail` and three Route 53 health checks + `HealthCheckStatus < 1` CloudWatch alarms:
+    1. `yozakura-health-mail-https`: HTTPS check on `mail.${domainName}:443` path `/healthz/live` (unauthenticated Stalwart liveness probe returning `200`, explicitly allowlisted in Caddy) -> `us-east-1` alarm -> SNS.
+    2. `yozakura-health-mail-smtp`: TCP check on `mail.${domainName}:25` -> `us-east-1` alarm -> SNS.
+    3. `yozakura-health-ntfy-https`: HTTPS check on `ntfy.${domainName}:443` path `/v1/health` -> `us-east-1` alarm -> SNS.
 - **DLM Daily Snapshot Policy:** Targets `DlmSnapshot: daily` (`/srv` volume), runs at `04:00 UTC`, retains `7` snapshots.
 
 
@@ -289,7 +292,7 @@ When `ssoInstanceArn` is provided in config, CDK synthesizes three least-privile
 |---|---|---|---|
 | `BedrockInvoke` | `bedrock:InvokeModel`, `InvokeModelWithResponseStream`, `Converse`, `ConverseStream` on target inference-profile and foundation-model ARNs in `bedrockRegions` | — | Desktop AI harnesses (`ADR-0004`) |
 | `DriveSync` | `s3:ListBucket`, `s3:ListBucketMultipartUploads` on `${bucketPrefix}-drive`; `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` on `${bucketPrefix}-drive/*` | `s3:DeleteObjectVersion`, `s3:PutBucket*`, `s3:PutLifecycleConfiguration`, `s3:PutBucketVersioning` | Desktop `rclone` SSO profile; Phone Termux SSO device-code login (or `vixygrey-server-phone-drive` fallback IAM user) |
-| `ArchiveWrite` | `s3:ListBucket` on `${bucketPrefix}-archive`; `s3:PutObject`, `s3:GetObject`, `s3:RestoreObject`, `s3:AbortMultipartUpload` on `${bucketPrefix}-archive/*` | `s3:DeleteObject*`, `s3:PutObjectRetention`, `s3:BypassGovernanceRetention`, `s3:PutBucket*` | Desktop `rclone` archive profile only (never phone or EC2) |
+| `ArchiveWrite` | `s3:ListBucket`, `s3:ListBucketMultipartUploads` on `${bucketPrefix}-archive`; `s3:PutObject`, `s3:GetObject`, `s3:RestoreObject`, `s3:AbortMultipartUpload` on `${bucketPrefix}-archive/*` | `s3:DeleteObject*`, `s3:PutObjectRetention`, `s3:BypassGovernanceRetention`, `s3:PutBucket*` | Desktop `rclone` archive profile only (never phone or EC2) |
 
 ### 2.12 `DeployConstruct` (`cdk/lib/constructs/deploy.ts`, ADR-0020)
 
@@ -329,7 +332,7 @@ nix/
     digest.nix                  # weekly yozakura digest systemd timer + yozakura motd login hook (§3.4)
     services/                   # blocky, caddy, soft-serve, stalwart, ntfy, postgresql, ente, miniflux, atuin
   pkgs/                         # explicit documented overrides (Stalwart 1.x, yozakura Rust crate)
-  lib/                          # shared tagged hostnames list, systemd hardening preset, palette helpers
+  lib/                          # shared tagged hostnames, unique loopback port registry (ports.nix), hardening preset, palette helpers
 agent/                          # yozakura Rust crate (secrets, digest, motd; aarch64-unknown-linux-musl, rustls-only)
 .github/workflows/nix.yml       # PR check (fmt/statix/deadnix/flake check + soft-serve hook test) + main deploy
 .github/workflows/ami.yml       # manual-dispatch ARM64 amazon-image build + VM Import + RegisterImage
@@ -338,6 +341,7 @@ agent/                          # yozakura Rust crate (secrets, digest, motd; aa
 
 - **Core NixOS Host Settings (`yozakura`):**
   - `virtualisation.amazon-init.enable = false` (verified exact option name in `nixos-26.11`).
+  - `services.amazon-ssm-agent.enable = true` (explicitly enabled; `Selfhost-Switch` and break-glass access depend on it and must not rely on an `amazon-image` default).
   - `system.autoUpgrade.enable = false` (all changes flow through reviewed PRs and CI).
   - `boot.loader.grub.configurationLimit = 10` (or active bootloader equivalent) for instant rollback.
   - `nix.gc = { automatic = true; dates = "weekly"; options = "--delete-older-than 30d"; };` and `nix.settings.auto-optimise-store = true;`.
@@ -397,7 +401,7 @@ table inet yozakura {
 - **Zero secrets in Git or `/nix/store`:** No `sops-nix`, no `agenix`, and no secret values passed into Nix module options that serialize to `/nix/store`.
 - **`selfhost-secrets.service`** (`Type=oneshot`, `RemainAfterExit=yes`, `Before=` all secret-consuming services):
   - Runs `yozakura secrets` (from `agent/`, packaged in `nix/pkgs/yozakura.nix`; initial Phase 0.5 bootstrap may use `pkgs.awscli2` until `yozakura` lands).
-  - Executes paginated recursive decrypted `GetParametersByPath /vixygrey-server` via the EC2 instance profile and writes each value atomically into `/run/secrets/<name>` on **tmpfs** (`mode 0400`, owned by the consuming pinned user from `users.nix`).
+  - Executes paginated recursive decrypted `GetParametersByPath /vixygrey-server/secrets` via the EC2 instance profile (isolated from CI-writable `/vixygrey-server/deploy/*`) and writes each value atomically into `/run/secrets/<name>` on **tmpfs** (`mode 0400`, owned by the consuming pinned user from `users.nix`).
 - Services consume secrets strictly via native `*File` module options (e.g. `adminCredentialsFile`, `privateKeyFile`), systemd `LoadCredential=`, or `EnvironmentFile=/run/secrets/<service>.env`.
 
 ### 3.4 Unified Rust Host Binary (`agent/` -> `yozakura`, FR-OPS-001, ADR-0021)
@@ -406,7 +410,7 @@ Replaces the legacy `vixygrey-agent` bundle/template engine with a single focuse
 
 | Subcommand | Trigger | Responsibility |
 |---|---|---|
-| `yozakura secrets` | `selfhost-secrets.service` (boot & switch) | Paginated SSM `GetParametersByPath /vixygrey-server` -> atomic `0400` writes into tmpfs `/run/secrets/<name>` owned by pinned service UIDs |
+| `yozakura secrets` | `selfhost-secrets.service` (boot & switch) | Paginated SSM `GetParametersByPath /vixygrey-server/secrets` -> atomic `0400` writes into tmpfs `/run/secrets/<name>` owned by pinned service UIDs (including `/run/secrets/ntfy.env`) |
 | `yozakura digest` | `yozakura-digest.timer` (weekly, Sunday evening owner time in UTC) | Gathers last backup age/size + weekly `rustic`/`restic` verify result, `/`, `/srv` & `/nix/store` usage, wildcard & Stalwart cert expiry days, CloudWatch alarm states (`DescribeAlarms`), Cost Explorer MTD spend & forecast highlighting AWS Marketplace / Bedrock (`GetCostAndUsage`, `GetCostForecast`), S3 `BucketSizeBytes` (`GetMetricData`), NixOS generation & flake revision, and pending `flake.lock` PR status -> posts Markdown summary to loopback ntfy topic `digest` (🌸 `cherry_blossom`, `default` priority) |
 | `yozakura motd` | Interactive SSH login (`10.8.0.1:2222`) | Prints plain-ANSI Dracula-Sakura status banner: 🌸 header, systemd unit status (rose = up, red = down), last backup age, disk usage, NixOS generation (zero images) |
 
@@ -428,20 +432,21 @@ Replaces the legacy `vixygrey-agent` bundle/template engine with a single focuse
 
 - **100% Native NixOS Modules (Zero OCI Containers):** Dropping FreshRSS, Linkding, and Ente web leaves every host service on a native `nixos-26.11` module. `ADR-0018` C4 (`youki`) is N/A unless an OCI container is added later.
 - **Hardening preset (`nix/lib/hardening.nix`):** Every native service applies `ProtectSystem = "strict"`, `PrivateTmp = true`, `NoNewPrivileges = true`, `ProtectHome = true`, `ProtectKernelTunables = true`, `ProtectControlGroups = true`, minimal `CapabilityBoundingSet`, `ReadWritePaths = [ "/srv/<service>" ]`, `MemoryMax = "<cap>"`, `OnFailure = [ "notify-ntfy@%n.service" ]` (except `ntfy-sh`), and `DynamicUser = true` where persistent ownership permits. Target `systemd-analyze security <unit>` exposure score `<= 4.0`.
+- **Loopback Port Registry (`nix/lib/ports.nix`):** Single attrset defining every loopback/VPN service port (`stalwartHttp = 8080`, `miniflux = 8081`, `enteMuseum = 8082`, `atuin = 8888`, `ntfy = 2586`, `softServeHttp = 23232`, `softServeSsh = 22`, `sshd = 2222`, `blocky = 53`) with an evaluation-time Nix assertion guaranteeing zero port collisions across services (`nix flake check` fails on any collision).
 - **Verified `nixos-26.11` Service Matrix & ~1.3 GB Memory Budget:**
 
 | Service | NixOS Module (`nixos-26.11`) | `MemoryMax` | Exposure / Listener | State Dir (`/srv`) | Notes |
 |---|---|---|---|---|---|
 | **Reverse Proxy** | `services.caddy` (`2.11.9`, Route 53 DNS-01) | `64M` | Public `:443/tcp` (`mail.`, `ntfy.`); VPN `:443/tcp` (`git.`, `rss.`, `photos-api.`, `atuin.`) | `/srv/caddy` | `httpPort = null`; wildcard `*.<domain>` cert; themed HTML error pages; `ferron` deferred in App. A |
-| **Stalwart** | `services.stalwart` *(1.x overlay in `nix/pkgs/`)* | `384M` | Public `:25,:465,:587,:993`; `127.0.0.1:8080` | `/srv/stalwart` + S3 `mail-blobs` | ACME DNS-01 (`ADR-0002`); S3 blobs; SES `:587`; CalDAV VTODO tasks |
+| **Stalwart** | `services.stalwart` *(1.x overlay in `nix/pkgs/`)* | `384M` | Public `:25,:465,:587,:993`; `127.0.0.1:8080` | `/srv/stalwart` + S3 `mail-blobs` | ACME DNS-01 (`ADR-0002`); S3 blobs; SES `:587`; CalDAV VTODO tasks; `/healthz/live` |
 | **Git Hosting** | `services.soft-serve` (`0.12.4`) | `64M` | VPN `10.8.0.1:22` (SSH); `127.0.0.1:23232` (HTTPS Git) | `/srv/soft-serve` | Secrets, Obsidian vault, `chezmoi`, private repos; `pre-receive` hook; per-device users |
-| **ntfy** | `services.ntfy-sh` (`2.38.3`) | `48M` | Public `ntfy.` (via proxy); `127.0.0.1:2586` | `/srv/ntfy` | UnifiedPush `*:up*:wo`, `alerts`, `digest`, `agents` (write-only desktop token) |
-| **Blocky DNS** | `services.blocky` (`0.20.0` / `0.38.0`) | `160M` | VPN `10.8.0.1:53` (TCP/UDP) | — | Split-horizon from tagged hostname list; DoH upstreams; ad/tracker lists |
+| **ntfy** | `services.ntfy-sh` (`2.38.3`) | `48M` | Public `ntfy.` (via proxy); `127.0.0.1:2586` | `/srv/ntfy` | `environmentFile = "/run/secrets/ntfy.env"`; UnifiedPush `*:up*:wo`, `server` (`alerts`/`digest`), `desktop` (`agents`/`alerts`) |
+| **Blocky DNS** | `services.blocky` (`0.20.0`) | `160M` | VPN `10.8.0.1:53` (TCP/UDP) | — | Pinned to `nixos-26.11` `0.20.0` (overlay if newer features needed); split-horizon from tagged list |
 | **Ente API** | `services.ente` (`museum` only; web dropped) | `192M` | VPN `photos-api.` (`127.0.0.1:8082`) | S3 `ente-photos` + Postgres | API-only; IMDSv2 test (`ADR-0003`); SMTP OTP via Stalwart |
 | **PostgreSQL** | `services.postgresql` (`postgresql_16`) | `256M` | Local `/run/postgresql` socket only | `/srv/postgresql` | Shared DB for Ente, Miniflux, and Atuin (`pg_dumpall` nightly) |
-| **Miniflux** | `services.miniflux` (`2.3.6`) | `64M` | VPN `rss.` (`127.0.0.1:8080`) | Postgres (`miniflux` DB) | Native + Fever + GReader APIs; Dracula-Sakura CSS via API |
+| **Miniflux** | `services.miniflux` (`2.3.6`) | `64M` | VPN `rss.` (`127.0.0.1:8081`) | Postgres (`miniflux` DB) | Native + Fever + GReader APIs; Dracula-Sakura CSS via API |
 | **Atuin** | `services.atuin` (`18.26.0`) | `64M` | VPN `atuin.` (`127.0.0.1:8888`) | Postgres (`atuin` DB) | E2E encrypted shell history; `openRegistration = false` |
-| **Core Infra** | `wireguard`, `nftables`, `openssh` (`10.8.0.1:2222`), `chrony`, `journald`, `backup.nix`, `yozakura` | OS | UDP `51820`; VPN `10.8.0.1:2222` | `/srv/_dumps` -> S3 | Total service caps ≈ **1,300 MB (~1.3 GB)**; Phase 5 7-day sizing check for `t4g.small` option |
+| **Core Infra** | `wireguard`, `nftables`, `openssh` (`10.8.0.1:2222`), `amazon-ssm-agent`, `chrony`, `journald`, `backup.nix`, `yozakura` | OS | UDP `51820`; VPN `10.8.0.1:2222` | `/srv/_dumps` -> S3 | Total service caps = **1,296 MB (~1.3 GB)**; Phase 5 7-day sizing check for `t4g.small` option |
 
 ### 4.2 Blocky Split-Horizon DNS (`nix/hosts/server/services/blocky.nix`)
 
@@ -454,10 +459,10 @@ Replaces the legacy `vixygrey-agent` bundle/template engine with a single focuse
 - **Active proxy:** `services.caddy` (`2.11.9`) with `httpPort = null` (no port `80`), terminating `:443/tcp` only (`protocols h1 h2`, zero HTTP/3 UDP `443`, access logs disabled per `NFR-PRIV-001`).
 - **Wildcard Certificate (`*.<domain>` via DNS-01):** Obtained via `pkgs.caddy.withPlugins` (`github.com/caddy-dns/route53`) or NixOS native `security.acme` (`dnsProvider = "route53"`, `useACMEHost`) using the instance role's `_acme-challenge.*` `TXT`-only IAM scope. CT logs expose only `*.<domain>`, hiding internal subdomains (`git.`, `rss.`, `photos-api.`, `atuin.`).
 - **Routing & Access Policy:**
-  - `mail.<domain>` (public): `301` redirects `/.well-known/caldav` -> `/dav/cal/` and `/.well-known/carddav` -> `/dav/card/`; allowlists only `/.well-known/*`, `/jmap*`, `/dav/*`, `/auth/*` off-VPN; gates `/admin*` and `/` to `@vpn` (`remote_ip 10.8.0.0/24`, else `404`); forwards direct TCP peer `X-Forwarded-For` to `127.0.0.1:8080`.
+  - `mail.<domain>` (public): `301` redirects `/.well-known/caldav` -> `/dav/cal/` and `/.well-known/carddav` -> `/dav/card/`; allowlists only `/.well-known/*`, `/jmap*`, `/dav/*`, `/auth/*`, and `/healthz/live` (unauthenticated Stalwart liveness probe for Route 53) off-VPN; gates `/admin*` and `/` to `@vpn` (`remote_ip 10.8.0.0/24`, else `404`); forwards direct TCP peer `X-Forwarded-For` to `127.0.0.1:8080`.
   - `ntfy.<domain>` (public): proxies to `127.0.0.1:2586` with unbuffered WebSocket/SSE streaming (>= 1 hour).
   - `git.<domain>` (VPN-only): requires `@vpn` (else `404`), proxies HTTPS Git to `127.0.0.1:23232`.
-  - `rss.<domain>` (VPN-only): requires `@vpn` (else `404`), proxies to `127.0.0.1:8080` (Miniflux).
+  - `rss.<domain>` (VPN-only): requires `@vpn` (else `404`), proxies to `127.0.0.1:8081` (Miniflux).
   - `photos-api.<domain>` (VPN-only): requires `@vpn` (else `404`), proxies unbuffered uploads/downloads to `127.0.0.1:8082` (Ente `museum`).
   - `atuin.<domain>` (VPN-only): requires `@vpn` (else `404`), proxies to `127.0.0.1:8888`.
   - Static Dracula-Sakura HTML error pages (`403`, `404`, `502`, maintenance) generated from `palette.json` (`§4.10`) served via `handle_errors` with zero external assets.
@@ -478,13 +483,12 @@ Replaces the legacy `vixygrey-agent` bundle/template engine with a single focuse
 ### 4.5 `ntfy` 2.x Declarative Auth, UnifiedPush, `agents` & `digest` (`nix/hosts/server/services/ntfy.nix`)
 
 - Native `services.ntfy-sh` (`2.38.3`) listening on `127.0.0.1:2586` (proxied publicly at `https://ntfy.<domain>` and called locally by `yozakura` and `OnFailure` units), state in `/srv/ntfy`.
-- Declarative auth config rendered from `/run/secrets`:
-  - `auth-default-access: "deny-all"`, `enable-signup: false`, `behind-proxy: true`.
-  - `*:up*:write-only` for anonymous UnifiedPush delivery.
-  - `server` user (`write-only` on `alerts` and `digest`) with `/run/secrets/ntfy-server-token`.
-  - Owner user with read access on `alerts`, `digest`, and `agents`.
-  - `agents` topic (`ADR-0021` §6.2): write-only desktop token (plaintext kept exclusively in the owner's secret manager, never on the server). Convention: project-prefixed title; priorities `default` (done), `high` (needs input), `urgent` (failed); tags 🌸 `cherry_blossom` (done / digest), ❓ (needs input), 🦇 `bat` (failed); optional click URL.
-
+- **Secret delivery (zero secrets in `/nix/store`):** `services.ntfy-sh.settings` contains only non-secret fields (`base-url`, `listen-http = "127.0.0.1:2586"`, `behind-proxy = true`, `auth-default-access = "deny-all"`, `enable-signup = false`). Because `ntfy` validates access tokens in plaintext (only passwords are bcrypt), `yozakura secrets` renders `/run/secrets/ntfy.env` (`0400`, owned by `ntfy-sh`), loaded via `services.ntfy-sh.environmentFile = "/run/secrets/ntfy.env"`, setting:
+  - `NTFY_AUTH_USERS`: `admin:<bcrypt>:admin,server:<bcrypt>:user,desktop:<bcrypt>:user`
+  - `NTFY_AUTH_ACCESS`: `*:up*:write-only,server:alerts:wo,server:digest:wo,desktop:agents:wo,desktop:alerts:wo`
+  - `NTFY_AUTH_TOKENS`: `server:<server_token>:host-alerts,desktop:<desktop_token>:desktop`
+- The `desktop` token is write-only on `agents` and `alerts` (serving both AI harness pushes and desktop `rclone bisync` failure alerts), individually revocable, stored as an SSM `SecureString` under `/vixygrey-server/secrets/ntfy/desktop_token` (never in Git or `/nix/store`), with the client's copy in the owner's secret manager.
+- `agents` convention (`ADR-0021` §6.2): project-prefixed title; priorities `default` (done), `high` (needs input), `urgent` (failed); tags 🌸 `cherry_blossom` (done / digest), ❓ (needs input), 🦇 `bat` (failed); optional click URL.
 ### 4.6 Stalwart 1.x Mail, Calendar, Contacts & CalDAV Tasks (`nix/hosts/server/services/stalwart.nix`)
 
 - Native `services.stalwart` pinned to the **1.x** stable release via `nix/pkgs/` overlay, listening on `:25`, `:465`, `:587`, `:993` TCP and `127.0.0.1:8080`, state in `/srv/stalwart` + S3 `${bucketPrefix}-mail-blobs`.
@@ -496,7 +500,7 @@ Replaces the legacy `vixygrey-agent` bundle/template engine with a single focuse
 ### 4.7 Miniflux VPN-Only RSS Reader (`nix/hosts/server/services/miniflux.nix`, ADR-0021)
 
 - Native `services.miniflux` (`2.3.6`) replacing FreshRSS (Linkding dropped; bookmarks live in Obsidian vault):
-  - Listens on `127.0.0.1:8080`, proxied VPN-only at `https://rss.<domain>`.
+  - Listens on `127.0.0.1:8081` (`LISTEN_ADDR = "127.0.0.1:8081"`, distinct from Stalwart HTTP `:8080`), proxied VPN-only at `https://rss.<domain>`.
   - Uses its own local database and role (`createDatabaseLocally = true`, `user=miniflux host=/run/postgresql dbname=miniflux`) on shared `postgresql_16`.
   - `adminCredentialsFile = "/run/secrets/miniflux-admin"` (`CREATE_ADMIN = 1`).
   - Exposes Miniflux native API (desktop), Fever API, and Google Reader API (phone).
@@ -536,9 +540,9 @@ Personal documents, on-demand video/media, and cold zipped archives bypass `yoza
 - **Desktop scheduled document sync (`bisync`):**
   - User-level systemd timer (Linux) or `launchd` agent (macOS) runs every 10 minutes between `~/Documents` and `drive-crypt:docs` with `--check-access` (requires `RCLONE_TEST` sentinel on both sides), `--max-delete 10`, `--resilient`, `--recover`, and `--conflict-resolve none` (retains both conflicting files).
   - Initial setup runs `--resync --dry-run` then `--resync` once (`docs/runbooks/rclone-sync.md`).
-  - Because there is no server-side heartbeat for client sync, the desktop timer's failure hook posts directly to `https://ntfy.${DOMAIN_NAME}/alerts` using a device-scoped ntfy token.
+  - Because there is no server-side heartbeat for client sync, the desktop timer's failure hook posts directly to `https://ntfy.${DOMAIN_NAME}/alerts` using the revocable write-only `desktop` ntfy token (`§4.5`).
 - **Desktop media (not synced):** Uploaded once to `drive-crypt:media` and accessed via `rclone mount drive-crypt:media ~/Media --vfs-cache-mode full` or `rclone copy`. Note egress impact against the 100 GB/month AWS free transfer allowance.
-- **Desktop cold archives:** Uploaded via `rclone copy <archive.zip> archive-crypt:<project>/ --s3-storage-class DEEP_ARCHIVE`; restored via `rclone backend restore archive-crypt:<project>/<archive.zip> -o lifetime=7 -o priority=Standard` followed by `rclone copy` after thaw (`docs/runbooks/archive-restore.md`).
+- **Desktop cold archives:** Uploaded via `rclone copy <archive.zip> archive-crypt:<project>/ --s3-storage-class DEEP_ARCHIVE` (Object Lock buckets reject `PutObject` without checksum headers; verify both single-part and multipart uploads during `T3.5.3` and `T5.6`); restored via `rclone backend restore archive-crypt:<project>/<archive.zip> -o lifetime=7 -o priority=Standard` followed by `rclone copy` after thaw (`docs/runbooks/archive-restore.md`).
 - **Phone (Termux):** On-demand `rclone ls` / `rclone copy` against `drive-crypt:` only (using IAM Identity Center device-code login, or the documented `vixygrey-server-phone-drive` fallback IAM user stored in the phone's secret manager entry). Zero background sync and zero archive access.
 - **Key custody (`docs/runbooks/crypt-key-escrow.md`):** `drive-crypt` password/salt, `archive-crypt` password/salt, **Atuin** shell history encryption key (`ADR-0021`), and `rustic`/`restic` repository password are stored in the Git-synced secret manager AND in offline physical/hardware escrow. Client keys never touch AWS SSM or `yozakura`.
 

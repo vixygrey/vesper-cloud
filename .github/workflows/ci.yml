@@ -31,6 +31,9 @@ jobs:
       - name: Run repository privacy and placeholder check
         run: bash scripts/check-privacy.sh
 
+      - name: Verify requirement ID references across specs/
+        run: bash scripts/check-req-ids.sh
+
   conventional-commits:
     name: Conventional PR & Atomic Commit Lint
     if: github.event_name == 'pull_request'

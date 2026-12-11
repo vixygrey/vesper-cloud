@@ -1,7 +1,7 @@
 # Self-Hosted Cloud, AI & Privacy Gateway on AWS — Project Overview
 
 > **Status:** Architecture Narrative (Rev 3). For normative implementation details, exact image versions/digests, paths, and acceptance criteria, see [`specs/design.md`](./specs/design.md) and [`specs/requirements.md`](./specs/requirements.md) (precedence defined in [`AGENTS.md`](./AGENTS.md) §5).
-> **Project / Host Identifiers:** `vixygrey-server` (SSM prefix `/vixygrey-server/*`, non-identifying S3 `bucketPrefix` such as `vg-000000`); NixOS host **`yozakura`** (Dracula-Sakura theme from pinned `vixygrey-linux-setup` `theme/palette.json`).
+> **Project / Host Identifiers:** `vixygrey-server` (SSM secrets prefix `/vixygrey-server/secrets/*`, non-identifying S3 `bucketPrefix` such as `vg-000000`); NixOS host **`yozakura`** (Dracula-Sakura theme from pinned `vixygrey-linux-setup` `theme/palette.json`).
 > **Convention:** `<domain>` is the apex domain you own; `<region>` is the AWS region.
 
 ---
@@ -179,7 +179,7 @@ Public TCP `22` and `80` are closed (`ADR-0021`). `soft-serve` SSH (`10.8.0.1:22
 |---|---|
 | Instance | `t4g.medium` (2 vCPU, 4 GiB, Graviton) |
 | AMI | Private flake-built NixOS ARM64 AMI ID from `cdk/config.json` (placeholder `ami-0123456789abcdef0`; built in CI on manual dispatch) |
-| Launch | `ec2.LaunchTemplate` with `requireImdsv2: true`, **`httpPutResponseHopLimit: 2`** |
+| Launch | `ec2.LaunchTemplate` with `requireImdsv2: true`, **`httpPutResponseHopLimit: 1`** (zero OCI containers) |
 | Root volume | **30 GB** gp3, encrypted (`/nix` store + 10 bootable generations, weekly `nix.gc`) |
 | Data volume | 40 GB gp3, encrypted, formatted once with label `srv` and mounted at `/srv`, `RemovalPolicy.RETAIN` |
 | Credit spec | **`unlimited`**, with a `CPUSurplusCreditsCharged` alarm [D5] |
@@ -255,7 +255,7 @@ The existing zone is found with `HostedZone.fromLookup` (the stack needs explici
 | `yozakura-status-check-instance` | SNS |
 | `yozakura-cpu-surplus-credits` | SNS [D5] |
 | `yozakura-backup-heartbeat` | Custom metric `VixygreyServer/BackupSuccess`; alarm on **missing data** > 26 h |
-| Route 53 public health checks (`ADR-0021`) | HTTPS `mail.<domain>/.well-known/jmap`, TCP `mail.<domain>:25`, HTTPS `ntfy.<domain>/v1/health` → SNS |
+| Route 53 public health checks (`VixygreyServerHealthStack` in `us-east-1`, `ADR-0021`) | HTTPS `mail.<domain>/healthz/live`, TCP `mail.<domain>:25`, HTTPS `ntfy.<domain>/v1/health` → `us-east-1` SNS |
 ---
 
 ## 5. Network & Access Model
@@ -332,7 +332,7 @@ All 9 host services run as **native NixOS modules** (`nixos-26.11`, zero OCI con
 - **Ente API:** Mobile and desktop apps point at `https://photos-api.<domain>` over VPN; web apps (`photos.`, `albums.`) dropped (`ADR-0021`).
 - **Miniflux:** Native API for desktop, Fever/Google Reader APIs for phone, Dracula-Sakura CSS applied idempotently via API on switch.
 - **Atuin:** E2E encrypted shell history sync over VPN; `openRegistration = false` after signup; encryption key in offline escrow.
-- **ntfy:** `deny-all` default, `*:up*:write-only` for UnifiedPush, `alerts` & `digest` for `yozakura`, and `agents` with a write-only desktop token (🌸 done, ❓ needs input, 🦇 failed).
+- **ntfy:** `deny-all` default via `services.ntfy-sh.environmentFile = "/run/secrets/ntfy.env"` (zero tokens in `/nix/store`), `*:up*:write-only` for UnifiedPush, `server` (`alerts` & `digest`), and `desktop` (revocable write-only token on `agents` & `alerts`; 🌸 done, ❓ needs input, 🦇 failed).
 
 ### 6.2 Secrets, Obsidian vault & `chezmoi` on `soft-serve`
 
@@ -492,7 +492,7 @@ Repository: `${bucketPrefix}-ec2-backups` (S3 Standard, IMDSv2 instance profile)
 | Signal | Source | Destination |
 |---|---|---|
 | Host/system impairment | CloudWatch `yozakura-*` status checks | SNS → email; auto-recover |
-| Public endpoint outage | Route 53 health checks (`mail.` HTTPS/TCP25, `ntfy.` HTTPS) | CloudWatch alarm → SNS → email |
+| Public endpoint outage | Route 53 health checks (`mail./healthz/live`, `mail.:25`, `ntfy./v1/health` in `VixygreyServerHealthStack` `us-east-1`) | CloudWatch alarm → `us-east-1` SNS → email |
 | Backup success | Custom metric `VixygreyServer/BackupSuccess` + ntfy | CloudWatch alarm on missing data > 26 h; ntfy `alerts` |
 | Service failure | systemd `OnFailure=notify-ntfy@%n.service` | ntfy `alerts` (🦇 `bat`) |
 | Disk usage > 75% | `disk-check.timer` | ntfy `alerts` + CloudWatch metric |
@@ -615,13 +615,14 @@ Levers: a 1-year Compute Savings Plan (~33% off compute) or downsizing to `t4g.s
 │   │   ├── digest.nix           (weekly yozakura digest timer + yozakura motd login banner)
 │   │   └── services/*.nix       (blocky, caddy, soft-serve, stalwart, ntfy, postgresql, ente, miniflux, atuin)
 │   ├── pkgs/                    (documented overrides: Stalwart 1.x, yozakura)
-│   └── lib/                     (shared tagged hostnames list, systemd hardening preset, palette helpers)
+│   └── lib/                     (shared tagged hostnames, unique port registry ports.nix, hardening preset, palette helpers)
 ├── agent/                       ← Rust host crate `yozakura` (secrets, digest, motd; aarch64-musl, rustls-only)
 ├── cdk/
 │   ├── bin/app.ts
 │   ├── lib/
-│   │   ├── selfhost-stack.ts
-│   │   ├── replica-stack.ts     (photo & drive replica buckets in us-east-2)
+│   │   ├── selfhost-stack.ts    (us-west-2 primary stack)
+│   │   ├── replica-stack.ts     (us-east-2 photo & drive replica buckets)
+│   │   ├── health-stack.ts      (us-east-1 Route 53 health checks, CloudWatch alarms & SNS)
 │   │   ├── constructs/
 │   │   │   ├── networking.ts    (VPC, 6-port SG, EIP, S3 gateway endpoint)
 │   │   │   ├── storage.ts       (5 primary buckets, versioning, Intelligent-Tiering, Object Lock, CRR)
