@@ -217,54 +217,47 @@ in
       "d /srv/_dumps 0750 root backup -"
     ];
 
-    # Generic OnFailure notification template referenced by all hardened services.
-    services."notify-ntfy@" = {
-      description = "Send high-priority failure alert to loopback ntfy for %i";
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = "${notifyUnitScript}/bin/vesperine-notify-failure %i";
+    services = {
+      # Generic OnFailure notification template referenced by all hardened services.
+      "notify-ntfy@" = {
+        description = "Send high-priority failure alert to loopback ntfy for %i";
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${notifyUnitScript}/bin/vesperine-notify-failure %i";
+        };
       };
-    };
 
-    # Nightly rustic backup holding a systemd shutdown inhibitor against 05:30 UTC kernel reboots (M13).
-    services.backup = {
-      description = "Nightly rustic encrypted backup to S3 with shutdown inhibitor";
-      after = [
-        "network-online.target"
-        "selfhost-secrets.service"
-      ];
-      wants = [ "network-online.target" ];
-      unitConfig.OnFailure = [ "notify-ntfy@%n.service" ];
-      serviceConfig = {
-        Type = "oneshot";
-        ExecStart = "${pkgs.systemd}/bin/systemd-inhibit --what=shutdown --who=vesper-backup --why='Nightly S3 backup in progress' ${backupScript}/bin/vesperine-nightly-backup";
-        MemoryMax = "384M";
-        Nice = 10;
-        IOSchedulingClass = "idle";
+      # Nightly rustic backup holding a systemd shutdown inhibitor against 05:30 UTC kernel reboots (M13).
+      backup = {
+        description = "Nightly rustic encrypted backup to S3 with shutdown inhibitor";
+        after = [
+          "network-online.target"
+          "selfhost-secrets.service"
+        ];
+        wants = [ "network-online.target" ];
+        unitConfig.OnFailure = [ "notify-ntfy@%n.service" ];
+        serviceConfig = {
+          Type = "oneshot";
+          ExecStart = "${pkgs.systemd}/bin/systemd-inhibit --what=shutdown --who=vesper-backup --why='Nightly S3 backup in progress' ${backupScript}/bin/vesperine-nightly-backup";
+          MemoryMax = "384M";
+          Nice = 10;
+          IOSchedulingClass = "idle";
+        };
       };
-    };
 
-    timers.backup = {
-      description = "Run nightly rustic S3 backup at 03:15 UTC";
-      wantedBy = [ "timers.target" ];
-      timerConfig = {
-        OnCalendar = "*-*-* 03:15:00 UTC";
-        Persistent = true;
-      };
-    };
-
-    # Independent weekly restic verification of rustic-written snapshots (ADR-0018 C1).
-    services.backup-verify = {
-      description = "Weekly independent restic check --read-data-subset=5% verification";
-      after = [
-        "network-online.target"
-        "selfhost-secrets.service"
-      ];
-      wants = [ "network-online.target" ];
-      inherit (verifyHardening) unitConfig;
-      serviceConfig = verifyHardening.serviceConfig // {
-        Type = "oneshot";
-        ExecStart = "${verifyScript}/bin/vesperine-weekly-restic-verify";
+      # Independent weekly restic verification of rustic-written snapshots (ADR-0018 C1).
+      backup-verify = {
+        description = "Weekly independent restic check --read-data-subset=5% verification";
+        after = [
+          "network-online.target"
+          "selfhost-secrets.service"
+        ];
+        wants = [ "network-online.target" ];
+        inherit (verifyHardening) unitConfig;
+        serviceConfig = verifyHardening.serviceConfig // {
+          Type = "oneshot";
+          ExecStart = "${verifyScript}/bin/vesperine-weekly-restic-verify";
+        };
       };
     };
 
