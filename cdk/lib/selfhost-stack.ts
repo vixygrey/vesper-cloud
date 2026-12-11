@@ -2,14 +2,15 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { BudgetsConstruct } from './constructs/budgets';
 import { ComputeConstruct } from './constructs/compute';
+import { DeployConstruct } from './constructs/deploy';
 import { DnsMailConstruct } from './constructs/dns-mail';
 import { MonitoringConstruct } from './constructs/monitoring';
 import { NetworkingConstruct } from './constructs/networking';
+import { NixCacheConstruct } from './constructs/nix-cache';
 import { SecretsConstruct } from './constructs/secrets';
 import { SsoBedrockConstruct } from './constructs/sso-bedrock';
 import { StorageConstruct } from './constructs/storage';
 import { SelfhostConfig } from './props';
-
 export interface SelfhostStackProps extends cdk.StackProps {
   readonly config: SelfhostConfig;
 }
@@ -17,18 +18,20 @@ export interface SelfhostStackProps extends cdk.StackProps {
 export class SelfhostStack extends cdk.Stack {
   public readonly networking: NetworkingConstruct;
   public readonly storage: StorageConstruct;
+  public readonly nixCache: NixCacheConstruct;
   public readonly dnsMail: DnsMailConstruct;
   public readonly secrets: SecretsConstruct;
   public readonly compute: ComputeConstruct;
+  public readonly deploy: DeployConstruct;
   public readonly monitoring: MonitoringConstruct;
   public readonly budgets: BudgetsConstruct;
   public readonly ssoBedrock?: SsoBedrockConstruct;
-
   constructor(scope: Construct, id: string, props: SelfhostStackProps) {
     super(scope, id, props);
 
     this.networking = new NetworkingConstruct(this, 'Networking');
     this.storage = new StorageConstruct(this, 'Storage', { config: props.config });
+    this.nixCache = new NixCacheConstruct(this, 'NixCache', { config: props.config });
     this.dnsMail = new DnsMailConstruct(this, 'DnsMail', {
       config: props.config,
       elasticIpAddress: this.networking.eip.ref,
@@ -46,6 +49,11 @@ export class SelfhostStack extends cdk.Stack {
       eipAllocationId: this.networking.eip.attrAllocationId,
       hostedZoneId: this.dnsMail.hostedZone.hostedZoneId,
       primaryBuckets: this.storage.primaryBuckets,
+      nixCacheBucket: this.nixCache.bucket,
+    });
+    this.deploy = new DeployConstruct(this, 'Deploy', {
+      config: props.config,
+      nixCache: this.nixCache,
     });
     this.monitoring = new MonitoringConstruct(this, 'Monitoring', {
       config: props.config,
@@ -78,6 +86,26 @@ export class SelfhostStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'AlertTopicArn', {
       value: this.monitoring.alertTopic.topicArn,
       description: 'SNS topic ARN for CloudWatch and AWS Budgets alerts',
+    });
+    new cdk.CfnOutput(this, 'NixCacheBucketName', {
+      value: this.nixCache.bucket.bucketName,
+      description: 'Private S3 Nix binary cache bucket for CI-signed ARM64 closures',
+    });
+    new cdk.CfnOutput(this, 'GithubDeployRoleArn', {
+      value: this.deploy.ciDeployRole.roleArn,
+      description: 'Branch-locked GitHub OIDC role ARN for Nix binary cache push and Selfhost-Switch',
+    });
+    new cdk.CfnOutput(this, 'GithubAmiBuildRoleArn', {
+      value: this.deploy.amiBuildRole.roleArn,
+      description: 'Manual ami.yml GitHub OIDC role ARN for custom NixOS ARM64 AMI registration',
+    });
+    new cdk.CfnOutput(this, 'AmiImportBucketName', {
+      value: this.deploy.amiImportBucket.bucketName,
+      description: 'Ephemeral S3 staging bucket for EC2 VM Import snapshot uploads',
+    });
+    new cdk.CfnOutput(this, 'SelfhostSwitchDocumentName', {
+      value: this.deploy.switchDocument.name!,
+      description: 'SSM Run Command document name for pull-based NixOS switch and rollback',
     });
   }
 }

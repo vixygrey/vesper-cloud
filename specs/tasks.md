@@ -66,7 +66,7 @@ flowchart LR
     - Add `.github/workflows/nix.yml` (`nix fmt -- --check`, `statix check`, `deadnix`, `nix flake check`, ARM64 `toplevel` build, signing into `${bucketPrefix}-nix-cache`, SSM `/vixygrey-server/deploy/system-path` update, and `Selfhost-Switch` on `main`) and weekly `flake-update.yml`.
   - **Verification:** All Nix linters and `nix flake check` pass in CI; zero hard-coded hex colors in `nix/`; zero secrets appear in evaluated store derivations.
 
-- [ ] **T0.5.4: Implement CDK `NixCacheConstruct`, `DeployConstruct`, Custom AMI Workflow, and Rollback Verification (`ADR-0020`)** (`#56`)
+- [x] **T0.5.4: Implement CDK `NixCacheConstruct`, `DeployConstruct`, Custom AMI Workflow, and Rollback Verification (`ADR-0020`)** (`#56`)
   - **Files:** `cdk/lib/constructs/{nix-cache,deploy,compute}.ts`, `cdk/lib/props.ts`, `cdk/config.example.json`, `cdk/lib/selfhost-stack.ts`, `cdk/test/*.test.ts`, `.github/workflows/ami.yml`
   - **Traces:** `FR-INFRA-004`, `FR-HOST-001`, `FR-HOST-002`, `FR-HOST-003`, `NFR-SEC-002`; SDS §2.6, §2.7, §2.12; ADR-0020
   - **Work:**

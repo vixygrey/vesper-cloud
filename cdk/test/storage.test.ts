@@ -72,9 +72,9 @@ describe('ReplicaStack and StorageConstruct', () => {
   });
 
   test('StorageConstruct provisions all 4 primary buckets with dot-free prefix, encryption, versioning, SSL, and 30-day lifecycle', () => {
-    mainTemplate.resourceCountIs('AWS::S3::Bucket', 4);
-    mainTemplate.resourceCountIs('AWS::S3::BucketPolicy', 4);
-
+    // 4 primary storage buckets + nix-cache (NixCacheConstruct) + ami-import (DeployConstruct)
+    mainTemplate.resourceCountIs('AWS::S3::Bucket', 6);
+    mainTemplate.resourceCountIs('AWS::S3::BucketPolicy', 6);
     const expectedNames = [
       'vg-000000-cloud-drive',
       'vg-000000-ente-photos',

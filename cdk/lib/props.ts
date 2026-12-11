@@ -2,9 +2,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 export const PROJECT_NAME = 'vixygrey-server';
+export const HOST_NAME = 'yozakura';
 export const SSM_PREFIX = `/${PROJECT_NAME}`;
+export const SSM_SECRETS_PREFIX = `${SSM_PREFIX}/secrets`;
+export const SSM_DEPLOY_PREFIX = `${SSM_PREFIX}/deploy`;
+export const SSM_DEPLOY_SYSTEM_PATH_PARAM = `${SSM_DEPLOY_PREFIX}/system-path`;
 export const CLOUDWATCH_NAMESPACE = 'VixygreyServer';
-
+export const DEFAULT_GITHUB_REPO = 'vixygrey/vixygrey-server-setup';
 export type DmarcPolicy = 'none' | 'quarantine' | 'reject';
 
 export interface VpnPeerConfig {
@@ -30,8 +34,9 @@ export interface SelfhostConfig {
   readonly createStalwartIamUsers: boolean;
   readonly dmarcPolicy: DmarcPolicy;
   readonly enableMailDnsRecords: boolean;
-  readonly agentUrl: string;
-  readonly agentSha256: string;
+  readonly amiId: string;
+  readonly githubRepo: string;
+  readonly existingGithubOidcProviderArn?: string;
   readonly ssoInstanceArn?: string;
 }
 
@@ -53,12 +58,10 @@ const PEER_NAME_RE = /^[a-z0-9][a-z0-9-]{0,31}$/;
 const VPN_PEER_CIDR_RE = /^10\.8\.0\.(\d{1,3})\/32$/;
 const SSM_WG_PREFIX = `${SSM_PREFIX}/wireguard/`;
 const SSO_INSTANCE_ARN_RE = /^arn:aws:sso:::instance\/ssoins-[a-zA-Z0-9]+$/;
-const HTTPS_URL_RE = /^https:\/\/[^\s]+$/;
-const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
-export const DEFAULT_AGENT_URL =
-  'https://github.com/vixygrey/vixygrey-server-setup/releases/download/agent-v0.1.0/vixygrey-agent-aarch64-unknown-linux-musl';
-export const DEFAULT_AGENT_SHA256 =
-  '0000000000000000000000000000000000000000000000000000000000000000';
+const AMI_ID_RE = /^ami-[a-f0-9]{8,17}$/;
+const GITHUB_REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const GITHUB_OIDC_ARN_RE =
+  /^arn:aws:iam::\d{12}:oidc-provider\/token\.actions\.githubusercontent\.com$/;
 const VALID_DMARC_POLICIES: Record<DmarcPolicy, true> = {
   none: true,
   quarantine: true,
@@ -287,18 +290,28 @@ export function validateConfig(raw: unknown): SelfhostConfig {
     throw new ConfigValidationError('"dmarcPolicy" must be one of "none", "quarantine", or "reject"');
   }
   const dmarcPolicy = dmarcRaw as DmarcPolicy;
-  const agentUrl =
-    obj.agentUrl === undefined ? DEFAULT_AGENT_URL : requireString(obj, 'agentUrl');
-  if (!HTTPS_URL_RE.test(agentUrl)) {
-    throw new ConfigValidationError('"agentUrl" must be an https:// URL');
+  const amiId = requireString(obj, 'amiId');
+  if (!AMI_ID_RE.test(amiId)) {
+    throw new ConfigValidationError('"amiId" must match ami-<8..17 hex chars>');
   }
 
-  const agentSha256 =
-    obj.agentSha256 === undefined
-      ? DEFAULT_AGENT_SHA256
-      : requireString(obj, 'agentSha256').toLowerCase();
-  if (!SHA256_HEX_RE.test(agentSha256)) {
-    throw new ConfigValidationError('"agentSha256" must be a 64-character hex SHA-256 digest');
+  const githubRepo =
+    obj.githubRepo === undefined ? DEFAULT_GITHUB_REPO : requireString(obj, 'githubRepo');
+  if (!GITHUB_REPO_RE.test(githubRepo)) {
+    throw new ConfigValidationError('"githubRepo" must match owner/repo');
+  }
+
+  let existingGithubOidcProviderArn: string | undefined;
+  if (obj.existingGithubOidcProviderArn !== undefined) {
+    if (
+      typeof obj.existingGithubOidcProviderArn !== 'string' ||
+      !GITHUB_OIDC_ARN_RE.test(obj.existingGithubOidcProviderArn)
+    ) {
+      throw new ConfigValidationError(
+        '"existingGithubOidcProviderArn" must match arn:aws:iam::<12-digit-account>:oidc-provider/token.actions.githubusercontent.com',
+      );
+    }
+    existingGithubOidcProviderArn = obj.existingGithubOidcProviderArn;
   }
 
   let ssoInstanceArn: string | undefined;
@@ -328,8 +341,9 @@ export function validateConfig(raw: unknown): SelfhostConfig {
     createStalwartIamUsers,
     dmarcPolicy,
     enableMailDnsRecords,
-    agentUrl,
-    agentSha256,
+    amiId,
+    githubRepo,
+    existingGithubOidcProviderArn,
     ssoInstanceArn,
   };
 }

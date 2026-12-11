@@ -1,12 +1,11 @@
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import {
-  AGENT_BINARY_PATH,
-  AGENT_SHA256_TAG_KEY,
-  AGENT_URL_TAG_KEY,
-  CONSTANT_USER_DATA_SCRIPT,
-  UBUNTU_2404_ARM64_AMI_SSM_PARAM,
+  DATA_VOLUME_SIZE_GIB,
+  ROOT_DEVICE_NAME,
+  ROOT_VOLUME_SIZE_GIB,
 } from '../lib/constructs/compute';
-import { loadConfig } from '../lib/props';
+import { SELFHOST_TARGET_TAG_KEY, SELFHOST_TARGET_TAG_VALUE } from '../lib/constructs/deploy';
+import { HOST_NAME, loadConfig, PROJECT_NAME } from '../lib/props';
 import { SelfhostStack } from '../lib/selfhost-stack';
 import { createTestApp } from './test-helpers';
 
@@ -23,24 +22,27 @@ function synthMainTemplate(): Template {
 describe('ComputeConstruct', () => {
   const template = synthMainTemplate();
 
-  test('provisions t4g.medium LaunchTemplate with Ubuntu 24.04 ARM64 SSM AMI, IMDSv2 hop limit 2, unlimited credits, and encrypted 20 GB gp3 root', () => {
+  test('provisions t4g.medium LaunchTemplate with custom NixOS AMI, empty UserData, IMDSv2 hop limit 1, unlimited credits, and encrypted 30 GB gp3 root', () => {
+    const config = loadConfig('config.example.json');
+
     template.resourceCountIs('AWS::EC2::LaunchTemplate', 1);
     template.hasResourceProperties('AWS::EC2::LaunchTemplate', {
       LaunchTemplateName: 'vixygrey-server-lt',
       LaunchTemplateData: {
+        ImageId: config.amiId,
         InstanceType: 't4g.medium',
         CreditSpecification: { CpuCredits: 'unlimited' },
         Monitoring: { Enabled: false },
         MetadataOptions: {
           HttpTokens: 'required',
-          HttpPutResponseHopLimit: 2,
-          InstanceMetadataTags: 'enabled',
+          HttpPutResponseHopLimit: 1,
+          InstanceMetadataTags: 'disabled',
         },
         BlockDeviceMappings: [
           {
-            DeviceName: '/dev/sda1',
+            DeviceName: ROOT_DEVICE_NAME,
             Ebs: {
-              VolumeSize: 20,
+              VolumeSize: ROOT_VOLUME_SIZE_GIB,
               VolumeType: 'gp3',
               Encrypted: true,
               DeleteOnTermination: true,
@@ -50,26 +52,26 @@ describe('ComputeConstruct', () => {
       },
     });
 
-    // AMI comes from Canonical Ubuntu 24.04 ARM64 SSM parameter
-    const params = template.toJSON().Parameters as Record<string, { Default?: string }>;
-    const amiParam = Object.values(params).find(
-      (p) => p.Default === UBUNTU_2404_ARM64_AMI_SSM_PARAM,
-    );
-    expect(amiParam).toBeDefined();
+    // Zero UserData loader and zero Ubuntu SSM AMI parameter
+    const ltResources = Object.values(template.findResources('AWS::EC2::LaunchTemplate'));
+    expect(ltResources[0].Properties.LaunchTemplateData.UserData).toBeUndefined();
+    const params = (template.toJSON().Parameters ?? {}) as Record<string, { Default?: string }>;
+    const ubuntuParam = Object.values(params).find((p) => p.Default?.includes('canonical/ubuntu'));
+    expect(ubuntuParam).toBeUndefined();
   });
 
-  test('attaches standalone retained 40 GB encrypted gp3 /srv volume tagged for DLM and associates retained Elastic IP', () => {
+  test('attaches standalone retained 40 GB encrypted gp3 /srv volume tagged yozakura-srv and associates retained Elastic IP', () => {
     template.resourceCountIs('AWS::EC2::Volume', 1);
     template.hasResource('AWS::EC2::Volume', {
       DeletionPolicy: 'Retain',
       UpdateReplacePolicy: 'Retain',
       Properties: {
-        Size: 40,
+        Size: DATA_VOLUME_SIZE_GIB,
         VolumeType: 'gp3',
         Encrypted: true,
         Tags: Match.arrayWith([
           { Key: 'DlmSnapshot', Value: 'daily' },
-          { Key: 'Name', Value: 'vixygrey-server-srv' },
+          { Key: 'Name', Value: `${HOST_NAME}-srv` },
         ]),
       },
     });
@@ -82,51 +84,17 @@ describe('ComputeConstruct', () => {
     template.resourceCountIs('AWS::EC2::EIPAssociation', 1);
   });
 
-  test('EC2 instance attaches VixygreyAgentUrl and VixygreyAgentSha256 metadata tags', () => {
-    const config = loadConfig('config.example.json');
+  test('EC2 instance sets Name=yozakura, Project=vixygrey-server, and selfhost=server target tag', () => {
     template.hasResourceProperties('AWS::EC2::Instance', {
       Tags: Match.arrayWith([
-        { Key: AGENT_SHA256_TAG_KEY, Value: config.agentSha256 },
-        { Key: AGENT_URL_TAG_KEY, Value: config.agentUrl },
+        { Key: 'Name', Value: HOST_NAME },
+        { Key: 'Project', Value: PROJECT_NAME },
+        { Key: SELFHOST_TARGET_TAG_KEY, Value: SELFHOST_TARGET_TAG_VALUE },
       ]),
     });
   });
 
-  test('UserData is under 2 KB, installs zero AWS CLI, verifies vixygrey-agent SHA-256 via IMDSv2 tags, and stays constant across agent tag edits', () => {
-    expect(Buffer.byteLength(CONSTANT_USER_DATA_SCRIPT, 'utf8')).toBeLessThan(2048);
-    expect(CONSTANT_USER_DATA_SCRIPT).not.toContain('awscli');
-    expect(CONSTANT_USER_DATA_SCRIPT).not.toMatch(/\baws\s+(ssm|s3)\b/);
-    expect(CONSTANT_USER_DATA_SCRIPT).toContain(`tags/instance/${AGENT_URL_TAG_KEY}`);
-    expect(CONSTANT_USER_DATA_SCRIPT).toContain(`tags/instance/${AGENT_SHA256_TAG_KEY}`);
-    expect(CONSTANT_USER_DATA_SCRIPT).toContain('sha256sum');
-    expect(CONSTANT_USER_DATA_SCRIPT).toContain(AGENT_BINARY_PATH);
-
-    // Updating agentUrl / agentSha256 updates only Instance tags, keeping LaunchTemplate constant
-    const config = loadConfig('config.example.json');
-    const appBase = createTestApp();
-    const stackBase = new SelfhostStack(appBase, 'VixygreyServerStack', {
-      env: { account: config.accountId, region: config.awsRegion },
-      config,
-    });
-    const tplBase = Template.fromStack(stackBase);
-
-    const appUpdated = createTestApp();
-    const stackUpdated = new SelfhostStack(appUpdated, 'VixygreyServerStack', {
-      env: { account: config.accountId, region: config.awsRegion },
-      config: {
-        ...config,
-        agentUrl:
-          'https://github.com/vixygrey/vixygrey-server-setup/releases/download/agent-v0.2.0/vixygrey-agent-aarch64-unknown-linux-musl',
-        agentSha256: '1'.repeat(64),
-      },
-    });
-    const tplUpdated = Template.fromStack(stackUpdated);
-    expect(tplUpdated.findResources('AWS::EC2::LaunchTemplate')).toEqual(
-      tplBase.findResources('AWS::EC2::LaunchTemplate'),
-    );
-  });
-
-  test('EC2-VixygreyServer-Role has explicit S3 version-purge Deny, dual-ARN SSM grant, Route 53 ACME DNS-01, zero Bedrock, and zero replica bucket access', () => {
+  test('EC2-VixygreyServer-Role has explicit S3 version-purge Deny, Nix cache read-only, isolated /secrets SSM grant, Route 53 ACME DNS-01, zero Bedrock, and zero replica bucket access', () => {
     template.hasResourceProperties('AWS::IAM::Role', {
       RoleName: 'EC2-VixygreyServer-Role',
       ManagedPolicyArns: [
@@ -148,11 +116,16 @@ describe('ComputeConstruct', () => {
     expect(rolePolicies.length).toBeGreaterThanOrEqual(1);
     const policyJson = JSON.stringify(rolePolicies);
 
-    // Explicit Deny on S3 version deletion and bucket tampering
     template.hasResourceProperties('AWS::IAM::Policy', {
       Roles: [{ Ref: Match.stringLikeRegexp('^ComputeInstanceRole') }],
       PolicyDocument: {
         Statement: Match.arrayWith([
+          // Read-only Nix binary cache grant
+          Match.objectLike({
+            Sid: 'NixCacheReadObjects',
+            Effect: 'Allow',
+            Action: 's3:GetObject',
+          }),
           Match.objectLike({
             Effect: 'Deny',
             Action: Match.arrayWith([
@@ -163,8 +136,9 @@ describe('ComputeConstruct', () => {
               's3:PutLifecycleConfiguration',
             ]),
           }),
-          // Dual-ARN SSM grant for GetParametersByPath --path /vixygrey-server
+          // Dual-ARN SSM grant isolated strictly to /vixygrey-server/secrets
           Match.objectLike({
+            Sid: 'ReadSelfhostRuntimeSecrets',
             Effect: 'Allow',
             Action: Match.arrayWith([
               'ssm:GetParameter',
@@ -172,9 +146,17 @@ describe('ComputeConstruct', () => {
               'ssm:GetParametersByPath',
             ]),
             Resource: Match.arrayWith([
-              'arn:aws:ssm:us-west-2:123456789012:parameter/vixygrey-server',
-              'arn:aws:ssm:us-west-2:123456789012:parameter/vixygrey-server/*',
+              'arn:aws:ssm:us-west-2:123456789012:parameter/vixygrey-server/secrets',
+              'arn:aws:ssm:us-west-2:123456789012:parameter/vixygrey-server/secrets/*',
             ]),
+          }),
+          // Single-parameter read for Selfhost-Switch deploy path
+          Match.objectLike({
+            Sid: 'ReadSelfhostDeploySystemPath',
+            Effect: 'Allow',
+            Action: 'ssm:GetParameter',
+            Resource:
+              'arn:aws:ssm:us-west-2:123456789012:parameter/vixygrey-server/deploy/system-path',
           }),
           // Route 53 ACME DNS-01 restricted to _acme-challenge.* TXT
           Match.objectLike({
