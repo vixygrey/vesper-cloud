@@ -1,0 +1,39 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ArchiveWriteBucketList",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:ListBucketMultipartUploads"
+      ],
+      "Resource": "arn:aws:s3:::<bucket-prefix>-archive"
+    },
+    {
+      "Sid": "ArchiveWriteObjectPutGetRestore",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:RestoreObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": "arn:aws:s3:::<bucket-prefix>-archive/*"
+    },
+    {
+      "Sid": "ArchiveWriteDenyDeletesAndObjectLockBypass",
+      "Effect": "Deny",
+      "Action": [
+        "s3:DeleteObject*",
+        "s3:PutObjectRetention",
+        "s3:BypassGovernanceRetention",
+        "s3:PutBucket*"
+      ],
+      "Resource": [
+        "arn:aws:s3:::<bucket-prefix>-archive",
+        "arn:aws:s3:::<bucket-prefix>-archive/*"
+      ]
+    }
+  ]
+}

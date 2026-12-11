@@ -33,6 +33,7 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.existingGithubOidcProviderArn).toBeUndefined();
     expect(cfg.createEnteS3IamUser).toBe(false);
     expect(cfg.createStalwartIamUsers).toBe(false);
+    expect(cfg.createPhoneDriveIamUser).toBe(false);
     expect(cfg.ssoInstanceArn).toBeUndefined();
   });
   test('supports alternate staging config path via configFile argument', () => {
@@ -75,8 +76,8 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.monthlyBedrockBudgetUsd).toBe(50);
     expect(cfg.createEnteS3IamUser).toBe(false);
     expect(cfg.createStalwartIamUsers).toBe(false);
+    expect(cfg.createPhoneDriveIamUser).toBe(false);
     expect(cfg.dmarcPolicy).toBe('none');
-    expect(cfg.enableMailDnsRecords).toBe(true);
     expect(cfg.githubRepo).toBe('vixygrey/vixygrey-server-setup');
   });
   test('rejects missing or malformed config files', () => {

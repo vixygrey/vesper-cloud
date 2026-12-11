@@ -269,7 +269,7 @@ flowchart LR
     - Prefix CloudWatch alarms with `yozakura-*` and add `VixygreyServerHealthStack` (`cdk/lib/health-stack.ts` in `us-east-1`) owning the 3 Route 53 public endpoint health checks (`mail.` HTTPS `/healthz/live`, `mail.:25` TCP, `ntfy.` HTTPS `/v1/health`), `us-east-1` CloudWatch alarms, and a `us-east-1` SNS topic subscribed to `alertEmail`.
   - **Verification:** `cd cdk && npm test && npx cdk synth -c configFile=config.example.json` passes with assertions for 3 stacks (`us-west-2`, `us-east-2`, `us-east-1`), 6 SG rules, `httpPutResponseHopLimit: 1`, public-only A records, Object Lock, CRR, isolated `/secrets` SSM IAM, zero EC2 drive/archive access, digest IAM, and all 3 Route 53 health checks (`/healthz/live`, TCP `25`, `/v1/health`).
 
-- [ ] **T3.5.2: Provision IAM Identity Center `DriveSync` and `ArchiveWrite` Permission Sets (and Optional `phone-drive` Fallback)** (`#58`)
+- [x] **T3.5.2: Provision IAM Identity Center `DriveSync` and `ArchiveWrite` Permission Sets (and Optional `phone-drive` Fallback)** (`#58`)
   - **Files:** `cdk/lib/constructs/sso-device-access.ts`, `cdk/lib/constructs/secrets.ts`, `cdk/lib/props.ts`, `cdk/test/*.test.ts`, `clients/desktop/{drive-sync,archive-write}-permission-set.json`
   - **Traces:** `NFR-SEC-006`; SDS §2.5, §2.11, §5.4; ADR-0004, ADR-0019
   - **Work:**
