@@ -57,7 +57,7 @@ flowchart LR
     - Create `renovate.json` with a custom `regex` manager matching Podman Quadlet `Image=...` lines in `host/quadlets/*.container`, plus `npm` (`cdk/package.json`) and `github-actions`, enforcing `pinDigests: true` and conventional commit titles (`chore(deps): ...`).
   - **Verification:** Run `.githooks/pre-commit` against staged files and validate `renovate.json` JSON syntax.
 
-- [ ] **T0.5.3: Scaffold NixOS Flake (`yozakura`), Dracula-Sakura Palette Input, Home Manager Admin Shell, and Nix CI (`ADR-0020`, `ADR-0021`)** (`#55`)
+- [x] **T0.5.3: Scaffold NixOS Flake (`yozakura`), Dracula-Sakura Palette Input, Home Manager Admin Shell, and Nix CI (`ADR-0020`, `ADR-0021`)** (`#55`)
   - **Files:** `flake.nix`, `flake.lock`, `nix/hosts/server/{default,hardware-ec2,users,firewall,wireguard,secrets,theme}.nix`, `nix/lib/{hardening,hostnames,ports}.nix`, `.github/workflows/nix.yml`, `.github/workflows/flake-update.yml`
   - **Traces:** `FR-HOST-001`, `FR-HOST-002`, `FR-NET-002`, `FR-THEME-001`, `NFR-SEC-005`, `NFR-SEC-007`, `NFR-SEC-008`; SDS §3.1-§3.3, §4.10; ADR-0020, ADR-0021
   - **Work:**

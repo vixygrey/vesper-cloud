@@ -1,0 +1,108 @@
+name: NixOS Flake Check & Pull Deploy
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "nix/**"
+      - ".github/workflows/nix.yml"
+  push:
+    branches: [main]
+    paths:
+      - "flake.nix"
+      - "flake.lock"
+      - "nix/**"
+      - ".github/workflows/nix.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  nix-check:
+    name: Nix Format, Lint & Flake Check
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Verify zero hard-coded hex colors under nix/
+        run: |
+          set -euo pipefail
+          if grep -rnE '#[0-9a-fA-F]{6}\b' nix/; then
+            echo "ERROR: Hard-coded hex color found under nix/. Source colors from theme/palette.json." >&2
+            exit 1
+          fi
+
+      - name: Check Nix formatting (nixfmt)
+        run: nix fmt -- --check
+
+      - name: Run statix lint
+        run: nix run nixpkgs#statix -- check .
+
+      - name: Run deadnix unused-binding lint
+        run: nix run nixpkgs#deadnix -- --fail .
+
+      - name: Run nix flake check
+        run: nix flake check --show-trace
+
+  nix-build-and-deploy:
+    name: Build ARM64 Closure, Sign to S3 Cache & Selfhost-Switch
+    needs: [nix-check]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.YOZAKURA_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Configure AWS credentials via GitHub OIDC
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-west-2' }}
+
+      - name: Build, sign, and push ARM64 NixOS closure to S3 binary cache
+        env:
+          NIX_CACHE_SIGNING_KEY: ${{ secrets.NIX_CACHE_SIGNING_KEY }}
+          NIX_CACHE_BUCKET: ${{ vars.NIX_CACHE_BUCKET }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-west-2' }}
+        run: |
+          set -euo pipefail
+          KEY_FILE="$(mktemp)"
+          trap 'rm -f "${KEY_FILE}"' EXIT
+          chmod 600 "${KEY_FILE}"
+          printf '%s\n' "${NIX_CACHE_SIGNING_KEY}" > "${KEY_FILE}"
+
+          TOPLEVEL="$(nix build .#nixosConfigurations.server.config.system.build.toplevel --no-link --print-out-paths)"
+          echo "Built closure: ${TOPLEVEL}"
+          nix store sign --key-file "${KEY_FILE}" --recursive "${TOPLEVEL}"
+          nix copy --to "s3://${NIX_CACHE_BUCKET}?region=${AWS_REGION}" "${TOPLEVEL}"
+
+          aws ssm put-parameter \
+            --name "/vixygrey-server/deploy/system-path" \
+            --type String \
+            --overwrite \
+            --value "${TOPLEVEL}"
+
+          CMD_ID="$(aws ssm send-command \
+            --document-name "Selfhost-Switch" \
+            --targets "Key=tag:selfhost,Values=server" \
+            --comment "CI switch to ${GITHUB_SHA}" \
+            --query 'Command.CommandId' \
+            --output text)"
+          echo "Triggered Selfhost-Switch command: ${CMD_ID}"
