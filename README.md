@@ -1,119 +1,79 @@
-# vixygrey-server
+# 🌸 yozakura (`vixygrey-server`)
 
-**Self-hosted personal cloud and privacy gateway on AWS Graviton, provisioned with CDK and Podman Quadlets.**
-It covers mail, calendar, contacts, files, photos, Git, passwords, push notifications, RSS, bookmarks, private DNS, and a VPN on one hardened Graviton instance, provisioned with AWS CDK (TypeScript) and run exclusively as rootful Podman Quadlets.
+**Declarative NixOS and AWS CDK home for my mail, photos, git and DNS. Private by default.**
 
-> **Status: specification phase complete, moving into CI and Phase 1 implementation.** Normative specifications live in [`specs/design.md`](./specs/design.md), [`specs/requirements.md`](./specs/requirements.md), [`specs/tasks.md`](./specs/tasks.md), and [`specs/adr/`](./specs/adr/README.md). High-level architecture narrative is in [`OVERVIEW.md`](./OVERVIEW.md).
+A single-host personal cloud and privacy gateway on AWS Graviton (`t4g.medium`, `us-west-2`), where **AWS CDK (TypeScript)** owns every cloud resource and a **NixOS flake** (`nixos-26.11`) defines the entire host. Every service except mail and push notifications is VPN-only.
+
+> **Status:** Architecture and normative specifications complete through `ADR-0021`. Normative implementation details live in [`specs/design.md`](./specs/design.md), acceptance criteria in [`specs/requirements.md`](./specs/requirements.md), phased execution in [`specs/tasks.md`](./specs/tasks.md), and architectural decisions in [`specs/adr/README.md`](./specs/adr/README.md). High-level narrative is in [`OVERVIEW.md`](./OVERVIEW.md).
 
 ---
 
 ## What you get
 
-| Replaces | With | Hostname |
-|---|---|---|
-| Gmail, Google Calendar & Contacts | Stalwart (+ Amazon SES relay) | `mail.<domain>` |
-| GitHub | Forgejo (LTS) | `git.<domain>` |
-| Google Drive | SFTPGo on S3 | `files.<domain>` |
-| Google Photos | Ente (end-to-end encrypted) on S3 | `photos.` / `albums.` / `photos-api.<domain>` |
-| Bitwarden | Your own Git-synced secret manager, synced through Forgejo | `git.<domain>` |
-| Pushover | ntfy (+ UnifiedPush) | `ntfy.<domain>` |
-| Feedly | FreshRSS | `rss.<domain>` |
-| Bookmarking | Linkding | `links.<domain>` |
-| VPN + ad-blocking DNS | WireGuard + Blocky | VPN only |
-| Device sync | Syncthing | VPN only |
-| Hosted AI coding tools | Amazon Bedrock from your desktop | — |
+| Replaces | With | Exposure | Hostname / Endpoint |
+|---|---|---|---|
+| Gmail, Calendar, Contacts & Tasks | **Stalwart 1.x** (+ Amazon SES relay) | Public mail + VPN admin | `mail.<domain>` (`25/443/465/587/993`) |
+| Pushover & Agent Pushes | **ntfy** (+ UnifiedPush, `alerts`, `digest`, `agents`) | Public HTTPS | `ntfy.<domain>` |
+| Private Git, Vault, Dotfiles & Passwords | **soft-serve** (secrets repo, Obsidian vault, `chezmoi`, private repos) | **VPN only** | `git.<domain>` (`10.8.0.1:22` SSH + HTTPS Git) |
+| Google Photos | **Ente** (`museum` API only, E2EE on S3 + `us-east-2` replica) | **VPN only** | `photos-api.<domain>` |
+| Feedly | **Miniflux** (native, Fever & Google Reader APIs) | **VPN only** | `rss.<domain>` |
+| Shell History Sync | **Atuin** (client-side E2EE) | **VPN only** | `atuin.<domain>` |
+| Google Drive & Cold Archives | **S3 + `rclone crypt`** direct from devices (no file server on EC2) | Direct HTTPS to AWS S3 | `<bucket-prefix>-drive` (+ `us-east-2` replica) & `-archive` (Deep Archive + Object Lock) |
+| Pocket / Bookmarks | **Obsidian vault** (synced over `soft-serve`; no server app) | **VPN only** | `git.<domain>` |
+| VPN + Ad-Blocking DNS | **WireGuard** + **Blocky** (split-horizon DoH) | UDP `51820` / VPN `10.8.0.1:53` | `10.8.0.1` |
+| Hosted AI Coding Tools | **Amazon Bedrock** directly from desktop (IAM Identity Center) | Direct HTTPS to AWS | — |
 
 ## Architecture in one paragraph
 
-A `t4g.medium` running Ubuntu 24.04 in **us-west-2** sits in a NAT-less single-subnet VPC behind an Elastic IP. Caddy terminates TLS for the web apps; Stalwart serves mail ports directly and relays outbound mail through SES. Files, photos and mail bodies live in versioned, private S3 buckets reached via the instance profile, with photos replicated to us-east-2; everything else lives on an encrypted `/srv` data volume that restic backs up to S3 every night. SSH, DNS, sync and every admin UI are reachable **only over WireGuard**. Split-horizon DNS, a host nftables policy, bind addresses and Caddy matchers enforce that together. AWS-side alarms watch the host; ntfy carries day-to-day app alerts.
+A Graviton `t4g.medium` named **`yozakura`** runs a private flake-built **NixOS** (`nixos-26.11`) AMI in a single-AZ NAT-less VPC behind a retained Elastic IP in `us-west-2`. The internet-facing Security Group and declarative `nftables` allow only 6 ports: mail (`25`, `465`, `587`, `993`), HTTPS (`443` TCP only for `mail.` public paths and `ntfy.`), and WireGuard (`51820/udp`). Public TCP `22` and `80` are closed; Caddy obtains a wildcard `*.<domain>` certificate via Route 53 DNS-01 (keeping internal service names out of Certificate Transparency logs), and Stalwart obtains its own DNS-01 certificate for `mail.<domain>`. Every personal sync service (`soft-serve`, Miniflux, Ente API, Atuin, Blocky, and host `sshd` on `10.8.0.1:2222`) is strictly VPN-only. All 9 services run as native systemd-sandboxed NixOS modules (`<= 4.0` exposure score, ~1.3 GB total RAM budget) with zero OCI containers, styled in **Dracula-Sakura** from a pinned `vixygrey-linux-setup` `theme/palette.json` flake input. CI builds and signs closures into a private S3 Nix cache and activates them via SSM `Selfhost-Switch`; the host never builds its own config. Nightly `rustic` backups (verified weekly by `restic`), DLM EBS snapshots, Route 53 health checks, CloudWatch alarms, and a weekly `yozakura digest` cover operations.
 
-See [`OVERVIEW.md §3`](./OVERVIEW.md#3-architecture-at-a-glance) for the diagram.
+See [`OVERVIEW.md §3`](./OVERVIEW.md#3-architecture-at-a-glance) for the architecture diagram.
 
 ## Repository layout
 
-```
-cdk/        AWS CDK app (networking, storage, compute, dns-mail, secrets, monitoring, budgets)
-host/       Config bundle shipped to the instance: bootstrap.sh, Quadlets, app configs, nftables, timers
-clients/    Desktop and mobile protocol reference examples (real WireGuard configs live in gitignored `.secrets/clients/`)
-scripts/    Key generation, SSM secret seeding, host deploy, privacy checks, post-deploy verification
-specs/      Normative requirements, technical design, phased tasks, and ADRs (`ADR-0001`–`ADR-0017`)
-docs/       Runbooks (deploy, SES production access, restore, instance replacement, lost device, upgrades, secret rotation)
-```
-
-## Prerequisites
-
-- AWS account with IAM Identity Center and MFA; `cdk bootstrap` run for the target account/region
-- A **Route 53 public hosted zone** for your domain
-- Node.js LTS, AWS CDK v2, AWS CLI v2
-- `wireguard-tools` and `restic` locally (key generation and restore drills)
-- Choose a region that offers Graviton, SES and the Bedrock models you want
-
-## Quick start
-
-> These steps describe the intended workflow; they will run once the implementation lands.
-
-```bash
-# 1. Configure (copy sanitized example; cdk/config.json is gitignored)
-cp cdk/config.example.json cdk/config.json   # accountId, domainName, bucketPrefix, awsRegion=us-west-2, replicaRegion=us-east-2, alertEmail, serviceHostnames, vpnPeers, bedrockRegions
-
-# 2. Generate keys into .secrets/ and seed SSM SecureStrings under /vixygrey-server/*
-./scripts/gen-wireguard.sh
-./scripts/seed-secrets.sh
-
-# 3. Deploy stacks (us-west-2 main stack + us-east-2 photo replica stack)
-cd cdk && npm ci && npx cdk deploy --all
-
-# 4. Manual one-time steps (see docs/runbooks/deploy.md)
-#    - Initialize restic repository (one-time restic init)
-#    - Verify AWS AI Cost Budget (covering Anthropic Bedrock Marketplace spend)
-#    - SES production access request
-#    - Bedrock model access / Anthropic first-use form
-#    - Lock signups and configure secrets repo deploy keys + branch protection
-
-# 5. Connect a WireGuard peer, then verify
-./scripts/verify.sh
+```text
+flake.nix / flake.lock   NixOS host flake (nixos-26.11 + vixygrey-linux-setup palette input)
+nix/                     Declarative yozakura modules, services, theme, backup, and overlays
+agent/                   Unified Rust host binary `yozakura` (secrets, digest, motd; rustls-only)
+cdk/                     AWS CDK TypeScript app (VPC, S3 + replicas + nix-cache, OIDC deploy, DNS/SES, health checks, budgets)
+clients/                 Desktop and mobile protocol references and rclone crypt examples (keys stay in gitignored .secrets/)
+scripts/                 WireGuard keygen, SSM secret seeding, privacy checks, post-deploy verification
+specs/                   Normative design, requirements, phased tasks, and ADRs (ADR-0001 to ADR-0021)
+docs/                    Operational runbooks (deploy, rollback, restore, crypt/Atuin escrow, git migration, lost device)
 ```
 
-Config changes under `host/` deploy via `./scripts/deploy-host.sh` (`cdk deploy` updates the SSM bundle URI, then SSM Run Command runs `bootstrap.sh`); UserData stays constant so the instance isn't replaced.
+## Security & privacy model
 
-## Security model (summary)
+- **Public edge (6 ports only):** TCP `25`, `443`, `465`, `587`, `993` and UDP `51820`. No public TCP `22` or `80`.
+- **VPN-only personal plane:** `soft-serve` (`10.8.0.1:22` + HTTPS Git), host `sshd` (`10.8.0.1:2222`), Blocky DNS (`10.8.0.1:53`), Miniflux, Ente API, Atuin, and all admin paths. VPN-only hostnames have zero public Route 53 records and do not appear in CT logs.
+- **Zero secrets in Git or `/nix/store`:** No `sops-nix` or `agenix`. Server secrets live in AWS SSM Parameter Store (`/vixygrey-server/*`) and materialize onto tmpfs `/run/secrets` (`0400`) via `yozakura secrets`.
+- **Zero-knowledge client data:** Passwords/secrets, `rclone crypt` files/archives, Ente photos, and Atuin shell history are end-to-end encrypted on client devices; `yozakura` has zero IAM access to the drive or archive buckets.
+- **Immutable backup safety:** S3 buckets are versioned with explicit `Deny` on version deletion for the EC2 role; `<bucket-prefix>-archive` enforces 1-year S3 Object Lock (`GOVERNANCE`); photos and drive replicate cross-region to `us-east-2` with delete-marker replication off.
+- **Controlled pull deploys:** `system.autoUpgrade` is disabled. Weekly `flake.lock` PRs build on ARM64 CI runners, push signed closures to `<bucket-prefix>-nix-cache`, and switch via branch-locked GitHub OIDC + `Selfhost-Switch` with 10-generation rollback.
 
-- **Public:** ports 22 (Forgejo Git only), 25, 80, 443, 465, 587, 993/tcp and 51820/udp, nothing else.
-- **VPN-only:** SSH, DNS, Syncthing, and every admin UI and API path.
-- **No long-lived AWS keys** on the server except two documented, single-purpose IAM users (SES SMTP and possibly Ente S3), whose secrets live in SSM.
-- **Passwords never touch the server in plaintext:** your secret manager encrypts on each device and syncs ciphertext through a private Forgejo repo.
-- **Backups can't be purged from the host:** buckets are versioned, and the instance role is explicitly denied version deletion.
-- **Updates:** unattended OS security updates with a 05:30 UTC reboot window; container images pinned to exact versions plus SHA256 digests and updated via Renovate Pull Requests (ADR-0017; `podman-auto-update` disabled).
+## Owner responsibilities & limits
 
-Details: [`OVERVIEW.md §5, §8`](./OVERVIEW.md#5-network--access-model).
-
-## Backups & recovery
-
-- Nightly at 03:15 UTC: application-consistent dumps of every database, then a restic snapshot to S3 (7 daily / 4 weekly / 6 monthly).
-- S3 versioning (30 days) on drive, photos and backup buckets.
-- Targets: **RPO 24 h, RTO ≤ 2 h.** A restore drill runs quarterly.
-- WireGuard keys are restored, not regenerated, so clients reconnect without changes.
-
-Procedure: `docs/runbooks/restore.md` *(to be written in Phase 5)*.
+- **Single host / single AZ:** Recovery relies on nightly `rustic` backups (RPO <= 24 h, RTO <= 2 h), DLM snapshots, S3 versioning, and `us-east-2` replicas, not automatic multi-AZ failover.
+- **VPN dependency:** Git sync (secrets, Obsidian vault, `chezmoi`), Ente uploads, Miniflux, and Atuin require WireGuard up; when disconnected, clients fail cleanly and retry without public fallback.
+- **Client key custody:** Losing `rclone crypt` passwords, the Atuin encryption key, or the secret manager master key permanently locks that data. Keep all client keys and the `rustic`/`restic` repository password in offline escrow (`docs/runbooks/crypt-key-escrow.md`).
+- **Manual one-time AWS steps:** Initial `rustic`/`restic` repository initialization, SES production access, Bedrock Anthropic model access, and verifying the AWS AI Cost Budget stay manual by design.
 
 ## Cost
 
-Roughly **$45–50/month** at us-west-2 on-demand prices for the base stack, plus Bedrock usage. A Compute Savings Plan cuts the compute portion. Budgets alert on spend and on approaching the 100 GB/month free data-transfer allowance. See [`OVERVIEW.md §15`](./OVERVIEW.md#15-capacity--cost).
+Roughly **$45–52/month** at `us-west-2` on-demand prices for the base stack (`t4g.medium`, 30 GB root + 40 GB `/srv`, EIP, S3 primary + `us-east-2` photo/drive replicas, Route 53 + health checks), plus Bedrock usage. A Phase 5 7-day sizing check evaluates whether peak usage leaves `>= 40%` headroom to downsize to `t4g.small`. See [`OVERVIEW.md §15`](./OVERVIEW.md#15-capacity--cost).
 
 ## Roadmap
 
-- [x] **Phase 0:** Decisions D1–D14 settled, ADRs (`ADR-0001`–`ADR-0017`), `requirements.md`, `design.md`, and `tasks.md` written ([`specs/`](./specs/adr/README.md))
-- [x] **Phase 0.5:** GitHub Actions CI (`gitleaks`, privacy check, `shellcheck`, `nft`, `caddy validate`, Podman `quadlet -dryrun`, CDK tests), pre-commit hooks, and Renovate
-- [ ] **Phase 1:** CDK core + Route 53 A records, host bootstrap, WireGuard, Blocky, Caddy, Forgejo rootless (secrets sync), ntfy 2.x, Phase-1 Forgejo restic backup
-- [ ] **Phase 2:** Stalwart 1.x + SES, mail DNS authentication, SES production access
-- [ ] **Phase 3:** SFTPGo, FreshRSS, Linkding, Syncthing 2.x
-- [ ] **Phase 4:** Ente (`ghcr.io/ente/{server,web}`, Postgres) on S3
-- [ ] **Phase 5:** Health timers, runbooks, `verify.sh` green, and mandatory go-live bare-metal restore drill
-- [ ] **Later:** home exit node (residential egress for roaming devices), MTA-STS/TLS-RPT, Forgejo Actions runner off-host, optional IPv6
+- [x] **Phase 0:** Decisions settled, `ADR-0001`–`ADR-0021`, `requirements.md`, `design.md`, and `tasks.md` complete
+- [x] **Phase 0.5 (Guardrails):** CI (`gitleaks`, privacy check, conventional commits, CDK, Rust, markdown), pre-commit hooks, Renovate
+- [ ] **Phase 0.5 (NixOS Foundation):** `flake.nix` (`nixos-26.11` + `vixygrey-linux-setup` palette), CDK `NixCacheConstruct` & `DeployConstruct` (OIDC + `Selfhost-Switch`), custom AMI workflow, rollback test
+- [ ] **Phase 1 / 3.5 (CDK & Native Services Cutover):** 6-port SG, public-only Route 53 A records, Route 53 health checks, `-drive`/`-archive` + replicas, Identity Center `DriveSync`/`ArchiveWrite`, `yozakura` crate (`secrets`/`digest`/`motd`), native `blocky`/`caddy` wildcard DNS-01/`soft-serve` + hooks/`ntfy`/`stalwart` 1.x + VTODO/`postgresql_16`/`miniflux`/`atuin`/`backup.nix`, Dracula-Sakura theme
+- [ ] **Phase 4:** Native Ente API-only (`photos-api.`) on shared PostgreSQL + S3, `ADR-0003` IMDS & desktop CORS checks
+- [ ] **Phase 5:** Health timers, client docs, runbooks, `verify.sh`, staging & production cutover, mandatory restore/`bisync`/Deep Archive drills, 7-day `t4g.small` sizing measurement
 
 ## Non-goals
 
-High availability, collaborative office documents, CI runners on this host, anonymity-grade VPN, and any regulated (PHI/PCI) data.
+High availability, collaborative office documents, CI runners on this host, web photo galleries, third-party file sharing, anonymity-grade VPN, and any regulated (PHI/PCI) data.
 
 ## License
 

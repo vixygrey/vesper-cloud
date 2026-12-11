@@ -4,7 +4,7 @@
 
 - **Privacy and security are the #1 priority at all times.** Every architectural decision, IAM policy, firewall rule, container configuration, and script must default to least privilege, defense in depth, and strict isolation.
 - **Do it right the first time, regardless of effort.** Implement complete, root-cause, production-grade solutions.
-- **No hacks or workarounds.** Do not introduce temporary shims, permissive firewall/IAM fallbacks, disabled security checks, hardcoded overrides, or "fix later" shortcuts. If a component requires extra engineering to work cleanly under strict security constraints (such as IMDSv2 hop limits, rootful Quadlet capability dropping, or split-horizon DNS), build the proper solution immediately.
+- **No hacks or workarounds.** Do not introduce temporary shims, permissive firewall/IAM fallbacks, disabled security checks, hardcoded overrides, or "fix later" shortcuts. If a component requires extra engineering to work cleanly under strict security constraints (such as IMDSv2 hop limits, systemd sandboxing, or split-horizon DNS), build the proper solution immediately.
 
 ## 2. Public Repository Anonymity and Secret Hygiene
 
@@ -29,18 +29,17 @@ This repository is **public**. Nothing committed to Git, included in commit mess
 
 ## 4. Canonical Naming and Runtime Conventions
 
-- **Project identifier:** `vixygrey-server` across stack names (`VixygreyServerStack`, `VixygreyServerReplicaStack`), IAM role (`EC2-VixygreyServer-Role`), SSM parameter prefix (`/vixygrey-server/*`), nftables table (`inet vixygrey_server`), and CloudWatch namespace (`VixygreyServer`).
+- **Project & Host identifiers:** Project `vixygrey-server` (stacks `VixygreyServerStack`, `VixygreyServerReplicaStack`; role `EC2-VixygreyServer-Role`; SSM prefix `/vixygrey-server/*`; CloudWatch namespace `VixygreyServer`); host name **`yozakura`** (`networking.hostName = "yozakura"`, `nftables` table `inet yozakura`, CloudWatch alarms `yozakura-*`, ntfy titles, WireGuard peer comments, and Rust host binary `yozakura`).
 - **S3 bucket prefix:** Bucket names use a non-identifying `bucketPrefix` from `cdk/config.json` (e.g. `vg-000000` in examples) instead of the domain name, avoiding dotted bucket TLS issues and domain exposure.
-- **Host OS & Service Runtime (`ADR-0020`):** The host runs **NixOS** defined by `flake.nix` / `flake.lock` (pinned to stable `nixos-26.11`), built and signed in CI, pushed to `${bucketPrefix}-nix-cache`, and activated via SSM `Selfhost-Switch`. Services run as native systemd-sandboxed NixOS modules wherever available (`systemd-analyze security <= 4.0`, `NFR-SEC-007`); any remaining OCI containers use `virtualisation.oci-containers` (Podman backend, never Docker) bound strictly to `127.0.0.1` with exact `@sha256:` digest pins (`ADR-0017`).
-- **Flake & Update Policy:** `system.autoUpgrade` stays disabled. Pin `nixpkgs` to the current stable branch in `flake.lock`; single-package version bumps use explicit documented overlays in `nix/pkgs/`. Updates arrive via weekly scheduled `flake.lock` PRs (or immediate advisory PRs) and Renovate PRs for CDK/Actions/remaining OCI digests.
-- **Required Nix Tooling Checks:** Every change under `flake.nix` or `nix/` must pass `nix fmt -- --check` (`nixfmt`), `statix check`, `deadnix`, and `nix flake check`.
-
+- **Host OS, Theme & Service Runtime (`ADR-0020`, `ADR-0021`):** The host runs **NixOS** defined by `flake.nix` / `flake.lock` (pinned to stable `nixos-26.11`), built and signed in CI, pushed to `${bucketPrefix}-nix-cache`, and activated via SSM `Selfhost-Switch`. All 9 host services run as native systemd-sandboxed NixOS modules (`systemd-analyze security <= 4.0`, `NFR-SEC-007`) with zero OCI containers required. Every themed surface derives strictly from `theme/palette.json` in the pinned `github:vixygrey/vixygrey-linux-setup` flake input (zero hard-coded hex colors in `nix/`).
+- **Flake & Update Policy:** `system.autoUpgrade` stays disabled. Pin `nixpkgs` to the current stable branch in `flake.lock`; single-package version bumps use explicit documented overlays in `nix/pkgs/`. Updates arrive via weekly scheduled `flake.lock` PRs (or immediate advisory PRs) and Renovate PRs for CDK/Actions/Rust deps.
+- **Required Nix & Rust Tooling Checks:** Every change under `flake.nix` or `nix/` must pass `nix fmt -- --check` (`nixfmt`), `statix check`, `deadnix`, `nix flake check`, and the CI `soft-serve` `pre-receive` hook test; `agent/` (`yozakura`) must pass `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo deny check`, and `cargo audit`.
 ## 5. Specification Precedence and Architecture Reference Map
 
 When documents overlap, precedence is strictly defined as follows:
 
 1. **[`specs/design.md`](./specs/design.md)** is **normative for implementation** (exact CDK constructs, IAM policies, NixOS modules, `nftables` ruleset, deploy pipeline, and operational scripts).
 2. **[`specs/requirements.md`](./specs/requirements.md)** is **normative for acceptance criteria** (functional `FR-*`, non-functional/security/privacy `NFR-*`, and traceability).
-3. **[`specs/adr/README.md`](./specs/adr/README.md)** records immutable architectural decisions (`ADR-0001` through `ADR-0020`) and dated empirical `Outcome` addenda.
+3. **[`specs/adr/README.md`](./specs/adr/README.md)** records immutable architectural decisions (`ADR-0001` through `ADR-0021`) and dated empirical `Outcome` addenda.
 4. **[`specs/tasks.md`](./specs/tasks.md)** tracks the phased execution order.
 5. **[`OVERVIEW.md`](./OVERVIEW.md)** is **high-level narrative context**. Do not duplicate low-level paths, config keys, or package versions into `OVERVIEW.md`.
