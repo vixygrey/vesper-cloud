@@ -245,10 +245,11 @@ STALWART_S3_ACCESS_KEY="$(ssm_val "${SSM_PREFIX}/stalwart/s3_access_key")"
 STALWART_S3_SECRET_KEY="$(ssm_val "${SSM_PREFIX}/stalwart/s3_secret_key")"
 STALWART_ACME_ACCESS_KEY="$(ssm_val "${SSM_PREFIX}/stalwart/acme_access_key")"
 STALWART_ACME_SECRET_KEY="$(ssm_val "${SSM_PREFIX}/stalwart/acme_secret_key")"
-export STALWART_ADMIN_PASSWORD STALWART_API_KEY SES_SMTP_USER SES_SMTP_PASSWORD
+export STALWART_ADMIN_PASSWORD STALWART_API_KEY SES_SMTP_USER SES_SMTP_PASSWORD STALWART_ACME_ACCESS_KEY FORGEJO_SMTP_PASSWORD
 if [[ -n "${STALWART_API_KEY}" || -n "${SES_SMTP_USER}" ]]; then
   write_secret_file "${SECRETS_DIR}/stalwart.env" "$(
     cat <<EOF
+STALWART_PUBLIC_URL=https://mail.${DOMAIN_NAME}
 STALWART_API_KEY=${STALWART_API_KEY}
 SES_SMTP_USER=${SES_SMTP_USER}
 SES_SMTP_PASSWORD=${SES_SMTP_PASSWORD}
@@ -262,6 +263,7 @@ fi
 
 SFTPGO_ADMIN_PASSWORD="$(ssm_val "${SSM_PREFIX}/sftpgo/admin_password")"
 SFTPGO_SMTP_PASSWORD="$(ssm_val "${SSM_PREFIX}/sftpgo/smtp_password")"
+export SFTPGO_SMTP_PASSWORD
 if [[ -n "${SFTPGO_ADMIN_PASSWORD}" ]]; then
   write_secret_file "${SECRETS_DIR}/sftpgo.env" "$(
     cat <<EOF
@@ -326,6 +328,27 @@ if [[ -f "${SCRIPT_DIR}/config/restic/excludes" ]]; then
 fi
 if [[ -f "${SCRIPT_DIR}/config/stalwart/config.json" && ! -f /srv/stalwart/etc/config.json ]]; then
   install -m 0640 -o 2000 -g 2000 "${SCRIPT_DIR}/config/stalwart/config.json" /srv/stalwart/etc/config.json
+fi
+if [[ -f "${SCRIPT_DIR}/config/stalwart/plan.ndjson.tmpl" ]]; then
+  case "${AWS_REGION}" in
+    us-west-2) STALWART_S3_REGION_ENUM="UsWest2" ;;
+    us-west-1) STALWART_S3_REGION_ENUM="UsWest1" ;;
+    us-east-1) STALWART_S3_REGION_ENUM="UsEast1" ;;
+    us-east-2) STALWART_S3_REGION_ENUM="UsEast2" ;;
+    *) STALWART_S3_REGION_ENUM="UsWest2" ;;
+  esac
+  if [[ -n "${STALWART_S3_ACCESS_KEY}" && -n "${STALWART_S3_SECRET_KEY}" ]]; then
+    STALWART_S3_ACCESS_KEY_JSON="$(jq -nc '{ "@type": "EnvironmentVariable", variableName: "STALWART_S3_ACCESS_KEY" }')"
+    STALWART_S3_SECRET_KEY_JSON="$(jq -nc '{ "@type": "EnvironmentVariable", variableName: "STALWART_S3_SECRET_KEY" }')"
+  else
+    STALWART_S3_ACCESS_KEY_JSON="$(jq -nc '{ "@type": "None" }')"
+    STALWART_S3_SECRET_KEY_JSON="$(jq -nc '{ "@type": "None" }')"
+  fi
+  export STALWART_S3_REGION_ENUM STALWART_S3_ACCESS_KEY_JSON STALWART_S3_SECRET_KEY_JSON
+  install -m 0600 -o root -g root /dev/null "${SECRETS_DIR}/stalwart-plan.ndjson"
+  # shellcheck disable=SC2016
+  envsubst '${DOMAIN_NAME} ${AWS_REGION} ${SES_REGION} ${HOSTED_ZONE_ID} ${BUCKET_PREFIX} ${STALWART_ACME_ACCESS_KEY} ${STALWART_S3_REGION_ENUM} ${STALWART_S3_ACCESS_KEY_JSON} ${STALWART_S3_SECRET_KEY_JSON} ${SES_SMTP_USER} ${FORGEJO_SMTP_PASSWORD} ${SFTPGO_SMTP_PASSWORD} ${ENTE_SMTP_PASSWORD}' \
+    <"${SCRIPT_DIR}/config/stalwart/plan.ndjson.tmpl" >"${SECRETS_DIR}/stalwart-plan.ndjson"
 fi
 if [[ -f "${SCRIPT_DIR}/config/ente/museum.yaml.tmpl" ]]; then
   install -m 0600 -o root -g root /dev/null "${SECRETS_DIR}/museum.yaml"
@@ -436,6 +459,20 @@ if ls "${QUADLET_DIR}"/*.container "${QUADLET_DIR}"/*.network >/dev/null 2>&1; t
     svc_name="$(basename "${cfile%.container}").service"
     systemctl start "${svc_name}" || log "WARNING: ${svc_name} did not start cleanly (inspect journalctl -u ${svc_name})"
   done
+  if [[ -f "${SECRETS_DIR}/stalwart-plan.ndjson" && -n "${STALWART_API_KEY:-}" ]] && systemctl is-active --quiet stalwart.service; then
+    log "Applying declarative Stalwart 1.x configuration plan"
+    for _ in $(seq 1 30); do
+      if podman exec stalwart stalwart-cli --url "http://127.0.0.1:8080" --api-key "${STALWART_API_KEY}" get SystemSettings >/dev/null 2>&1; then
+        break
+      fi
+      sleep 2
+    done
+    if podman exec -i stalwart stalwart-cli --url "http://127.0.0.1:8080" --api-key "${STALWART_API_KEY}" apply --file - <"${SECRETS_DIR}/stalwart-plan.ndjson"; then
+      podman exec stalwart stalwart-cli --url "http://127.0.0.1:8080" --api-key "${STALWART_API_KEY}" create Action/ReloadSettings >/dev/null || true
+    else
+      log "WARNING: Stalwart plan apply failed (verify STALWART_API_KEY or initial recovery-mode bootstrap)."
+    fi
+  fi
 fi
 
 # ---------------------------------------------------------------------------
