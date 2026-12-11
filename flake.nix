@@ -178,7 +178,8 @@
             assert builtins.elem "miniflux" serverCfg.services.postgresql.ensureDatabases;
             assert builtins.elem "atuin" serverCfg.services.postgresql.ensureDatabases;
             assert serverCfg.services.miniflux.enable == true;
-            assert serverCfg.services.miniflux.config.LISTEN_ADDR == "127.0.0.1:${toString ports.loopback.miniflux}";
+            assert
+              serverCfg.services.miniflux.config.LISTEN_ADDR == "127.0.0.1:${toString ports.loopback.miniflux}";
             assert serverCfg.services.miniflux.adminCredentialsFile == "/run/secrets/miniflux-admin";
             assert serverCfg.services.atuin.enable == true;
             assert serverCfg.services.atuin.host == "127.0.0.1";
