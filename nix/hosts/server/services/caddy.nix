@@ -75,10 +75,6 @@ in
       }
       servers {
         protocols h1 h2
-        log_credentials {
-          delete Authorization
-          delete Cookie
-        }
       }
     '';
 
