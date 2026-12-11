@@ -1,7 +1,7 @@
 # Self-Hosted Cloud, AI & Privacy Gateway on AWS — Project Overview
 
 > **Status:** Architecture Narrative (Rev 3). For normative implementation details, exact image versions/digests, paths, and acceptance criteria, see [`specs/design.md`](./specs/design.md) and [`specs/requirements.md`](./specs/requirements.md) (precedence defined in [`AGENTS.md`](./AGENTS.md) §5).
-> **Project Identifier:** `vixygrey-server` (SSM prefix `/vixygrey-server/*`, non-identifying S3 `bucketPrefix` such as `vg-000000`).
+> **Project / Host Identifiers:** `vixygrey-server` (SSM prefix `/vixygrey-server/*`, non-identifying S3 `bucketPrefix` such as `vg-000000`); NixOS host **`yozakura`** (Dracula-Sakura theme from pinned `vixygrey-linux-setup` `theme/palette.json`).
 > **Convention:** `<domain>` is the apex domain you own; `<region>` is the AWS region.
 
 ---
@@ -41,27 +41,28 @@ Replace a set of commercial cloud services with modular, open-source services th
 
 | Commercial service | Replacement | Notes |
 |---|---|---|
-| Gmail / Google Workspace mail | **Stalwart** (SMTP/IMAP/JMAP) + **Amazon SES** relay | Outbound via SES for deliverability |
-| Google Calendar / Contacts | **Stalwart** CalDAV / CardDAV | |
+| Gmail / Google Workspace mail | **Stalwart 1.x** (SMTP/IMAP/JMAP) + **Amazon SES** relay | Outbound via SES for deliverability |
+| Google Calendar / Contacts / Tasks | **Stalwart 1.x** CalDAV (incl. VTODO tasks) / CardDAV | Default VTODO task list provisioned (`ADR-0021`) |
 | Google Drive & cold archives | **S3 + `rclone crypt`** direct from devices (no file server on EC2) | End-to-end encrypted (`-drive` + `us-east-2` replica; `-archive` in Deep Archive with Object Lock); see `ADR-0019` |
-| Google Photos | **Ente** (museum + web) on S3 | End-to-end encrypted; ML runs on device |
-| GitHub | **Forgejo** | CI (Actions) out of scope for v1 |
-| Bitwarden (service) | **Your own Git-synced secret manager**, with **Forgejo** as its remote | Encrypted on the client; the server only stores ciphertext in a Git repo |
-| Pushover | **ntfy** | Also the UnifiedPush distributor |
-| Feedly | **FreshRSS** | Google Reader API for mobile clients |
-| Pocket / bookmarking | **Linkding** | |
-| Commercial VPN (partial) | **WireGuard** + **Blocky** | Trusted egress + DNS filtering, *not* anonymity |
-| Hosted AI coding tools | **Amazon Bedrock** from the desktop harness | |
-| Host cloud bootstrap / backups | **`vixygrey-agent`** (Rust) + **`rustic`** (Rust) + **`restic`** (verifier) | See `ADR-0018`; reverse proxy is Caddy (Ferron deferred after PoC) |
+| Google Photos | **Ente** (`museum` API only, VPN-only) on S3 | End-to-end encrypted; web apps dropped (`ADR-0021`) |
+| GitHub (private repos, vault, dotfiles) | **`soft-serve`** (VPN-only SSH `:22` + HTTPS Git) | Hosts private repos, secrets repo, Obsidian vault, and `chezmoi` dotfiles (`ADR-0021`) |
+| Bitwarden (service) | **Your own Git-synced secret manager**, with **`soft-serve`** as its VPN-only remote | Encrypted on the client; `pre-receive` hook protects default branch (`ADR-0015`, `ADR-0021`) |
+| Pushover & agent notifications | **`ntfy`** (+ UnifiedPush, `alerts`, `digest`, `agents`) | Public HTTPS; write-only desktop token for `agents` (`ADR-0021`) |
+| Feedly | **Miniflux** (VPN-only, shared PostgreSQL) | Native API (desktop) + Fever/Google Reader APIs (phone) + Dracula-Sakura CSS (`ADR-0021`) |
+| Pocket / bookmarking | **Obsidian vault** (synced over `soft-serve`) | Saved with web clipper; no server app (`ADR-0021`) |
+| Shell history sync | **Atuin** (VPN-only, shared PostgreSQL) | End-to-end encrypted on clients; registration closed (`ADR-0021`) |
+| Commercial VPN (partial) | **WireGuard** + **Blocky** | Trusted egress + split-horizon DNS filtering, *not* anonymity |
+| Hosted AI coding tools | **Amazon Bedrock** from the desktop harness | Direct HTTPS via IAM Identity Center (`ADR-0004`) |
+| Host ops / backups / digest | **`yozakura`** Rust binary (`secrets`, `digest`, `motd`) + **`rustic`** + **`restic`** (verifier) | Weekly digest to ntfy; reverse proxy is Caddy (Ferron deferred after PoC) |
 ### 1.3 Non-goals (v1)
 
 - High availability. This is a single host in a single AZ; recovery comes from backups.
 - Collaborative document and spreadsheet editing (Google Docs/Sheets equivalent).
-- CI runners (Forgejo Actions). They would need a separate host.
+- CI runners on the host.
 - Anonymity-grade VPN.
 - Multi-user or family tenancy beyond basic account creation by the admin.
 - Any regulated data (PHI, PCI). Nothing in this design is built for compliance scope.
-- Third-party file sharing and browser-based file management (personal files use client-encrypted `rclone crypt` direct to S3 per `ADR-0019`).
+- Third-party file sharing, browser file management (`ADR-0019`), web photo galleries (Ente API-only), and a dedicated bookmark server (bookmarks live in the Obsidian vault, `ADR-0021`).
 ### 1.4 Success criteria
 
 1. `cdk deploy` from a clean account plus documented manual steps produces a working stack.
@@ -76,14 +77,14 @@ Replace a set of commercial cloud services with modular, open-source services th
 
 | # | Principle | What it means in practice |
 |---|---|---|
-| P1 | **Everything as code** | CDK defines AWS resources. A versioned config bundle defines host config. Nothing is configured by hand except the documented manual steps. |
-| P2 | **Small, single-purpose services** | Mostly Go/Rust binaries, no Nextcloud-style monoliths, one isolated unit per concern. |
-| P3 | **Declarative host** | NixOS configured by a flake in this repo (`ADR-0020`): native systemd-sandboxed modules first, loopback-only Podman `oci-containers` only when no native module exists. |
-| P4 | **Minimal long-lived credentials** | Use the instance profile and IMDSv2 on EC2 and IAM Identity Center on devices. Secrets live in SSM and materialize into tmpfs `/run/secrets` (`0400`), never `/nix/store`. |
-| P5 | **VPN-gated admin plane** | SSH, admin UIs, and DNS are reachable only through WireGuard. This is enforced by native `nftables`, bind addresses, split-horizon DNS and reverse proxy matchers, in layers. |
-| P6 | **Recoverable by construction** | Keys are generated once and stored off-box. Host state is reproducible from `flake.lock` with boot-level generation rollback. S3 buckets are versioned and the instance can't purge them. |
-| P7 | **Controlled updates** | `system.autoUpgrade` stays off. Weekly `flake.lock` PRs (and immediate advisory PRs) build in CI, sign into S3, and switch via `Selfhost-Switch`; kernel changes reboot in the `05:30 UTC` window. |
-| P8 | **Fits a 4 GB Graviton host** | Host never evaluates or builds Nix configs; native services carry `MemoryMax=` caps and stay well under the 4 GiB ceiling. |
+| P1 | **Everything as code** | AWS CDK defines every AWS resource; `flake.nix` defines the entire `yozakura` NixOS host. Nothing is configured by hand except the documented manual steps. |
+| P2 | **Small, single-purpose services** | 9 native Go/Rust/PostgreSQL services, no monoliths, one systemd-sandboxed unit per concern. |
+| P3 | **Declarative NixOS host** | NixOS (`nixos-26.11`) configured by a flake (`ADR-0020`, `ADR-0021`): 100% native systemd-sandboxed modules (`<= 4.0` exposure), zero OCI containers required. |
+| P4 | **Minimal long-lived credentials** | Use the instance profile and IMDSv2 on EC2 and IAM Identity Center on devices. Server secrets live in SSM and materialize into tmpfs `/run/secrets` (`0400`), never `/nix/store`. |
+| P5 | **VPN-only by default** | Only Mail (`25/465/587/993`), HTTPS `443` (`mail.` public paths + `ntfy.`), and WireGuard (`51820/udp`) face the internet. Everything else (`soft-serve`, Miniflux, Ente API, Atuin, Blocky, host `sshd` `:2222`, admin paths) is strictly VPN-only (`ADR-0021`). |
+| P6 | **Recoverable by construction** | Keys are generated once and stored off-box. Host state is reproducible from `flake.lock` with 10-generation rollback. S3 buckets are versioned and the instance can't purge them. |
+| P7 | **Controlled updates** | `system.autoUpgrade` stays off. Weekly `flake.lock` PRs build in CI, sign into S3, and switch via `Selfhost-Switch`; kernel changes reboot in the `05:30 UTC` window. |
+| P8 | **Fits a small Graviton host** | Host never evaluates or builds Nix configs; all 9 native services total ~1.3 GB (`t4g.medium`, with a Phase 5 sizing check for `t4g.small`). |
 
 ---
 
@@ -94,27 +95,28 @@ Replace a set of commercial cloud services with modular, open-source services th
                                   │
             ┌─────────────────────┼──────────────────────────┐
             │ Public DNS (Route 53)                          │
-            │  mail/git/photos/photos-api/albums/            │
-            │  ntfy/rss/links/autoconfig  →  Elastic IP      │
+            │  mail.<domain>, ntfy.<domain>  →  Elastic IP   │
+            │  (+ MX, SPF, DKIM, DMARC, SRV; NO VPN names)   │
             └─────────────────────┬──────────────────────────┘
                                   │
-                     ┌────────────▼────────────┐   Security Group:
-                     │   EC2 t4g.medium (ARM)  │   25,80,443,465,587,993,
-                     │   NixOS (flake AMI)     │   22/tcp (Git), 51820/udp
-                     │   native nftables FW    │
+                     ┌────────────▼────────────┐   Security Group (6 rules):
+                     │ yozakura · t4g.medium   │   TCP 25, 443, 465, 587, 993
+                     │ NixOS nixos-26.11 flake │   UDP 51820 (NO public 22/80)
+                     │ native nftables FW      │
                      └────────────┬────────────┘
         ┌──────────────────────────┼──────────────────────────────────┐
         │ ens5 (private IP / EIP)  │                wg0 10.8.0.1/24   │
         │                          │                                  │
         │  ┌───────────────────────▼───────┐   ┌─────────────────────┐│
-        │  │ Caddy :80/:443 (TLS, routing) │   │ sshd  10.8.0.1:22   ││
-        │  │  public paths → anyone        │   │ Blocky 10.8.0.1:53  ││
-        │  │  admin paths → 10.8.0.0/24    │   │  (split-horizon DNS)││
+        │  │ Caddy :443/tcp ONLY           │   │ sshd   10.8.0.1:2222││
+        │  │  wildcard *.<domain> DNS-01   │   │ soft-serve :22 (SSH)││
+        │  │  public: mail. (DAV/JMAP),ntfy│   │ Blocky 10.8.0.1:53  ││
+        │  │  VPN-only: git/rss/photos/atuin   │  (split-horizon DNS)││
         │  └───────┬───────────────────────┘   └─────────────────────┘│
-        │          │ 127.0.0.1 / Unix sockets (systemd sandboxed)     │
+        │          │ 127.0.0.1 / /run/postgresql (systemd sandboxed)  │
         │  ┌───────▼──────────────────────────────────────────────┐   │
-        │  │ Stalwart  Git(Forgejo/Soft-Serve)  Ente + Postgres   │   │
-        │  │ ntfy  RSS(FreshRSS/Miniflux)  Linkding (optional)    │   │
+        │  │ Stalwart 1.x (+ VTODO) · soft-serve · ntfy           │   │
+        │  │ PostgreSQL 16 (Ente museum API · Miniflux · Atuin)   │   │
         │  └───┬─────────────┬──────────────┬─────────────────────┘   │
         │      │:25/465/587/993 direct      │ /srv on EBS (by-label)  │
         └──────┼─────────────┼──────────────┼─────────────────────────┘
@@ -122,26 +124,28 @@ Replace a set of commercial cloud services with modular, open-source services th
       SES relay:587   S3 Gateway Endpoint   rustic (daily) + nix-cache (pull)
                │             │              │
         ┌──────▼───┐  ┌──────▼──────────────▼────────────┐   ┌───────────────┐
-        │ Amazon   │  │ S3 (EC2): ente-photos | mail-blobs│  │ CloudWatch    │
-        │ SES      │  │   ec2-backups | nix-cache (RO)    │  │ alarms → SNS  │
-        └──────────┘  └──────────────────────────────────┘   │ → alertEmail  │
+        │ Amazon   │  │ S3 (EC2): ente-photos | mail-blobs│  │ CloudWatch &  │
+        │ SES      │  │   ec2-backups | nix-cache (RO)    │  │ R53 health →  │
+        └──────────┘  └──────────────────────────────────┘   │ SNS → email   │
                                                              └───────────────┘
    Clients (direct HTTPS to AWS S3 & Bedrock via IAM Identity Center)
-   ├── Desktop (Linux/macOS) — WireGuard 10.8.0.3 (split tunnel); JMAP, CalDAV/CardDAV,
-   │                           Git/SSH, secrets CLI; rclone crypt → S3 (-drive & -archive);
-   │                           Bedrock via own SSO creds
-   └── Phone (CalyxOS)       — WireGuard 10.8.0.2; Ente, ntfy (UnifiedPush), Termux
-                               (secrets CLI + on-demand rclone crypt → -drive only)
+   ├── Desktop (Linux/macOS) — WireGuard 10.8.0.3 (split tunnel); JMAP, CalDAV (incl.
+   │                           VTODO), CardDAV, soft-serve SSH (secrets, vault, chezmoi),
+   │                           Miniflux native API, Atuin, ntfy agents; rclone crypt → S3
+   │                           (-drive & -archive); Bedrock via own SSO creds
+   └── Phone (CalyxOS)       — WireGuard 10.8.0.2 (full tunnel); Ente, ntfy (UnifiedPush +
+                               agents/digest), Obsidian HTTPS Git, Miniflux Fever/GReader,
+                               Termux (secrets CLI + on-demand rclone crypt → -drive only)
 ```
 
 **Trust zones**
 
 | Zone | Who can reach it | How it's enforced |
 |---|---|---|
-| **Public** | Anyone | SG allowlist, then nftables, then Caddy public-path allowlist |
-| **VPN** | WireGuard peers (`10.8.0.0/24`) | Not in the SG at all. nftables accepts on `wg0` only. Services bind `10.8.0.1`. Caddy `remote_ip` |
-| **Internal** | Containers only | Podman bridge `selfhosted.network`; no host port published |
-| **AWS control plane** | Admin's AWS identity | IAM; SSM Session Manager for break-glass |
+| **Public** | Anyone | 6-rule SG allowlist, native `nftables`, Caddy public-path allowlist (`mail.`, `ntfy.` only) |
+| **VPN** | WireGuard peers (`10.8.0.0/24`) | Absent from SG and public DNS. `nftables` accepts `wg0` only. Services bind `10.8.0.1`. Caddy `@vpn remote_ip` |
+| **Host Loopback** | Local native services only | `127.0.0.1` and `/run/postgresql` sockets; systemd sandboxing (`<= 4.0`); tmpfs `/run/secrets` (`0400`) |
+| **AWS control plane** | Admin's AWS identity | IAM; SSM Session Manager for break-glass; branch-locked GitHub OIDC deploy role |
 
 ---
 
@@ -163,14 +167,12 @@ All of this is defined in CDK (TypeScript). Stack props: `domainName`, `awsRegio
 | Port | Proto | Source | Service |
 |---|---|---|---|
 | 25 | TCP | 0.0.0.0/0 | Inbound SMTP (Stalwart) |
-| 80, 443 | TCP | 0.0.0.0/0 | HTTP→HTTPS redirect, ACME, HTTPS (Caddy) |
+| 443 | TCP | 0.0.0.0/0 | HTTPS (Caddy: `mail.` public JMAP/DAV & `ntfy.` only; wildcard DNS-01 cert) |
 | 465, 587 | TCP | 0.0.0.0/0 | SMTP submission (Stalwart) |
 | 993 | TCP | 0.0.0.0/0 | IMAPS (Stalwart) |
-| 22 | TCP | 0.0.0.0/0 | Forgejo Git SSH, published on the private ENI address only [D7] |
 | 51820 | UDP | 0.0.0.0/0 | WireGuard |
 
-Host SSH (`10.8.0.1:22`) and DNS (53) are reachable only through the tunnel; nftables plus bind addresses enforce that. Public port 22 belongs to Forgejo, which doesn't conflict because host sshd binds only the WireGuard address.
-
+Public TCP `22` and `80` are closed (`ADR-0021`). `soft-serve` SSH (`10.8.0.1:22`), host `sshd` (`10.8.0.1:2222`), Blocky (`10.8.0.1:53`), and all VPN-only web endpoints (`git.`, `rss.`, `photos-api.`, `atuin.`) are reachable strictly over WireGuard.
 ### 4.3 Compute — `ComputeConstruct`
 
 | Setting | Value |
@@ -190,7 +192,7 @@ All buckets: `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enfo
 
 | Bucket | Purpose | Lifecycle | CORS |
 |---|---|---|---|
-| `<bucket-prefix>-ente-photos` | Ente object store | Noncurrent versions expire after 30 days; abort incomplete multipart after 7 days | GET/PUT/POST/DELETE/HEAD from `https://photos.<domain>`, `https://albums.<domain>`; expose `ETag` |
+| `<bucket-prefix>-ente-photos` | Ente API object store | Noncurrent versions expire after 30 days; abort incomplete multipart after 7 days | Web CORS removed (`ADR-0021`); conditional narrow rule only if Phase 4 verifies Electron desktop needs it |
 | `<bucket-prefix>-mail-blobs` | Stalwart blob store: message bodies and attachments [D9] | Noncurrent versions expire after 30 days; abort incomplete multipart after 7 days | — |
 | `<bucket-prefix>-ec2-backups` | `rustic`/`restic` repository | Noncurrent versions expire after 30 days; **no Glacier IR transition** | — |
 | `<bucket-prefix>-drive` | Client-encrypted `rclone crypt` docs & media (direct from devices; zero EC2 access, ADR-0019) | Day-0 transition to `INTELLIGENT_TIERING`; noncurrent versions expire after 30 days; abort incomplete multipart after 7 days | — |
@@ -207,10 +209,10 @@ All buckets: `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enfo
 | S3 object R/W | `s3:GetObject`, `PutObject`, `DeleteObject`, `AbortMultipartUpload` | `arn:aws:s3:::<bucket>/*` for `ente-photos`, `mail-blobs`, `ec2-backups` only (zero access to `drive`, `drive-replica`, `archive`, or `ente-photos-replica`) |
 | S3 bucket list | `s3:ListBucket`, `ListBucketMultipartUploads`, `GetBucketLocation` | those three server-accessed bucket ARNs |
 | **Explicit deny** | `s3:DeleteObjectVersion`, `PutBucketVersioning`, `PutLifecycleConfiguration`, `PutBucketPolicy`, `DeleteBucket` | those three server-accessed buckets |
-| Config bundle | `s3:GetObject` | CDK asset object |
+| Nix binary cache | `s3:GetObject`, `s3:ListBucket` | `<bucket-prefix>-nix-cache` (read-only pull for `Selfhost-Switch`) |
 | Secrets | `ssm:GetParameter(s)`, `GetParametersByPath`, `kms:Decrypt` (aws/ssm) | `arn:aws:ssm:<region>:<acct>:parameter/vixygrey-server` and `parameter/vixygrey-server/*` |
-| Stalwart ACME DNS-01 [D2] | `route53:ChangeResourceRecordSets` limited by `route53:ChangeResourceRecordSetsNormalizedRecordNames` = `_acme-challenge.*` and `ChangeResourceRecordSetsRecordTypes` = `TXT`; plus `route53:GetChange`, `ListResourceRecordSets` | the hosted zone |
-| CloudWatch | `cloudwatch:PutMetricData` (namespace condition `VixygreyServer`) | `*` |
+| ACME DNS-01 [D2, ADR-0021] | `route53:ChangeResourceRecordSets` limited by `_acme-challenge.*` and `TXT`; plus `route53:GetChange`, `ListResourceRecordSets` | the hosted zone (shared by Stalwart and Caddy wildcard `*.<domain>`) |
+| Telemetry & weekly digest | `cloudwatch:PutMetricData` (`VixygreyServer`); read-only `ce:GetCostAndUsage`, `ce:GetCostForecast`, `cloudwatch:GetMetricData`, `cloudwatch:DescribeAlarms` | `*` |
 | Break-glass | `AmazonSSMManagedInstanceCore` (managed) | — |
 | ~~Bedrock / Drive / Archive~~ | **Not on instance role.** Granted to desktop/phone identities via IAM Identity Center (`BedrockInvoke`, `DriveSync`, `ArchiveWrite`) | — |
 
@@ -230,7 +232,7 @@ The existing zone is found with `HostedZone.fromLookup` (the stack needs explici
 
 | Record | Type | Value |
 |---|---|---|
-| `mail`, `git`, `photos`, `photos-api`, `albums`, `ntfy`, `rss`, `links`, `autoconfig` | A | EIP |
+| `mail`, `ntfy` *(plus optional HTTPS `autoconfig`)* | A | EIP *(public records only; `git`, `rss`, `photos-api`, `atuin` exist ONLY in Blocky per `ADR-0021`)* |
 | `<domain>` | MX 10 | `mail.<domain>` |
 | `<domain>` | TXT (SPF) | `v=spf1 include:amazonses.com -all` |
 | `_dmarc` | TXT | `v=DMARC1; p=quarantine; rua=mailto:dmarc@<domain>; adkim=s; aspf=r` (start at `p=none` during warm-up) |
@@ -238,23 +240,22 @@ The existing zone is found with `HostedZone.fromLookup` (the stack needs explici
 | `bounce` (MAIL FROM) | MX + TXT | Auto-published by `EmailIdentity({ mailFromDomain })`. Do not duplicate |
 | `_caldavs._tcp`, `_carddavs._tcp` | SRV | `0 1 443 mail.<domain>` |
 | `_imaps._tcp`, `_submissions._tcp` | SRV | `0 1 993 mail.<domain>` / `0 1 465 mail.<domain>` |
-| `autoconfig` | A or CNAME | EIP / `mail.<domain>` (served by Stalwart) |
-| `_mta-sts`, `mta-sts` | TXT / A | Optional, phase 2 |
-| `_smtp._tls` | TXT | TLS-RPT, optional, phase 2 |
+| `_mta-sts`, `mta-sts`, `_smtp._tls` | TXT / A | Optional HTTPS-only MTA-STS & TLS-RPT |
 
 **SES:** the identity lives in `sesRegion` (same region as the SMTP endpoint Stalwart uses). Production access (leaving the sandbox) is a manual request.
 
-### 4.7 Budgets & monitoring — `BudgetsConstruct`, `MonitoringConstruct`
+### 4.7 Budgets, Route 53 health checks & monitoring — `BudgetsConstruct`, `MonitoringConstruct`
 
 | Item | Threshold / Action |
 |---|---|
 | Monthly cost budget | Alerts at 80% actual and 100% forecast → `alertEmail` |
-| Data-transfer-out usage budget | Alerts at 70 GB and 90 GB of the 100 GB/month free allowance |
-| `StatusCheckFailed_System` | **EC2 recover** action + SNS |
-| `StatusCheckFailed_Instance` | SNS (optionally reboot action) |
-| `CPUSurplusCreditsCharged` | SNS [D5] |
-| Backup heartbeat | Custom metric `SelfHost/BackupSuccess`; alarm on **missing data** for more than 26 h |
-
+| Data-transfer-out usage budget | Alerts at 70 GB and 90 GB of the 100 GB/month free allowance (`UsageTypeGroup` internet egress) |
+| Bedrock & Marketplace AI budget | Covers `AWS Marketplace` + `Amazon Bedrock` + AWS AI Cost Budget (`All models`) |
+| `yozakura-status-check-system` | **EC2 recover** action + SNS |
+| `yozakura-status-check-instance` | SNS |
+| `yozakura-cpu-surplus-credits` | SNS [D5] |
+| `yozakura-backup-heartbeat` | Custom metric `VixygreyServer/BackupSuccess`; alarm on **missing data** > 26 h |
+| Route 53 public health checks (`ADR-0021`) | HTTPS `mail.<domain>/.well-known/jmap`, TCP `mail.<domain>:25`, HTTPS `ntfy.<domain>/v1/health` → SNS |
 ---
 
 ## 5. Network & Access Model
@@ -268,115 +269,92 @@ The existing zone is found with `HostedZone.fromLookup` (the stack needs explici
 | Desktop | `10.8.0.3/32` | **Split** (`AllowedIPs = 10.8.0.0/24`) by default, plus a second full-tunnel profile for untrusted Wi-Fi [D1] | `10.8.0.1` |
 | Spare / recovery | `10.8.0.4/32` | Pre-provisioned, stored offline | `10.8.0.1` |
 
-- `net.ipv4.ip_forward=1`; nftables masquerades `10.8.0.0/24` out of `eth0`.
-- Server and peer keys are generated **once**, stored in SSM, and read by bootstrap, never regenerated.
-- AWS source/destination checking can stay **on**, because masquerading makes the egress traffic look like it comes from the instance.
+- `net.ipv4.ip_forward=1`; native `nftables` masquerades `10.8.0.0/24` strictly on the uplink interface (`ens5`).
+- Server and peer keys are generated **once**, stored in SSM, and materialized into `/run/secrets` (`0400`) on boot, never regenerated.
+- AWS source/destination checking stays **on**, because masquerading makes VPN egress traffic look like it originates from the instance.
 
-### 5.2 Host firewall (nftables, `inet selfhost` table)
+### 5.2 Host firewall (`nix/hosts/server/firewall.nix`, `inet yozakura`)
 
 ```
 input  (policy drop)
   ct state established,related accept
   iif lo accept
-  iif wg0 accept                         # VPN peers: ssh, dns, admin
-  iif eth0 udp dport 51820 accept
-  iif eth0 tcp dport {22,25,80,443,465,587,993} accept   # 22 = Forgejo (DNAT); host sshd is on 10.8.0.1 only
-  icmp/icmpv6 essentials accept
+  iif wg0 ip saddr 10.8.0.0/24 accept    # VPN peers: sshd :2222, soft-serve :22, Blocky :53, proxy :443
+  iif ens5 udp dport 51820 accept
+  iif ens5 tcp dport {25,443,465,587,993} accept   # NO public 22 or 80
+  icmp essentials accept
 forward (policy drop)
   ct state established,related accept
-  iif wg0 oif eth0 accept                # VPN egress
-  (Podman/netavark rules live in their own tables — verify coexistence)
+  iif wg0 oif ens5 ip saddr 10.8.0.0/24 accept     # VPN egress only
 postrouting (nat)
-  ip saddr 10.8.0.0/24 oif eth0 masquerade
+  ip saddr 10.8.0.0/24 oif ens5 masquerade         # uplink-only; preserves 10.8.0.x to local proxy
 ```
 
-Second layer: `sshd ListenAddress 10.8.0.1` and Blocky published on `10.8.0.1` only.
+Second layer: host `sshd` binds `10.8.0.1:2222`, `soft-serve` SSH binds `10.8.0.1:22`, and Blocky binds `10.8.0.1:53`.
+
 ### 5.3 Split-horizon DNS
 
-| Resolver | `git.<domain>` resolves to | Effect |
+| Resolver | `mail.` / `ntfy.` | `git.` / `rss.` / `photos-api.` / `atuin.` |
 |---|---|---|
-| Public (any internet client) | EIP | Public paths only |
-| Blocky on `10.8.0.1` (VPN clients) | **`10.8.0.1`** | Traffic arrives on `wg0` with a `10.8.0.x` source, so Caddy admits admin paths |
+| Public (Route 53) | Elastic IP | **NXDOMAIN** (no public record) |
+| Blocky on `10.8.0.1` (VPN clients) | **`10.8.0.1`** | **`10.8.0.1`** |
 
-Blocky `customDNS` maps every service hostname to `10.8.0.1`. Upstream is DoH (Quad9 primary, Cloudflare secondary). Blocklists: StevenBlack + OISD. When the VPN is down, clients fall back to public DNS and get the public view, so nothing breaks except admin access.
+Blocky `customDNS` is generated from the same canonical hostname list tagged `public` or `vpn` used by CDK. Upstream is DoH (Quad9 primary, Cloudflare secondary) with StevenBlack + OISD blocklists. When the VPN is down, VPN-only clients fail cleanly and retry without public fallback.
 
-### 5.4 Caddy routing policy
+### 5.4 Reverse proxy routing & wildcard DNS-01 policy
 
-For each host, **allowlist public paths** and restrict everything else:
-
-```
-git.<domain> {
-    @admin path /admin* /-/admin*        # match the site-admin path of the pinned Forgejo version
-    handle @admin {
-        @vpn remote_ip 10.8.0.0/24
-        handle @vpn { reverse_proxy forgejo:3000 }
-        respond 404
-    }
-    reverse_proxy forgejo:3000
-}
-
-mail.<domain> {
-    @public path /.well-known/* /jmap* /dav/* /auth/*   # verify the exact list for the pinned Stalwart version
-    handle @public { reverse_proxy stalwart:8080 }
-    @vpn remote_ip 10.8.0.0/24
-    handle @vpn { reverse_proxy stalwart:8080 }
-    respond 404
-}
-```
-
-The same pattern applies to `links.` (Django admin) and `rss.`.
-Caddy also serves `/.well-known/caldav` and `/.well-known/carddav` redirects for CalDAV/CardDAV client discovery.
+Caddy listens strictly on `:443/tcp` (`httpPort = null`), obtains a **wildcard `*.<domain>` certificate** via Route 53 DNS-01 (so Certificate Transparency logs never reveal internal service names), serves Dracula-Sakura static HTML error pages (`403`, `404`, `502`, maintenance), and enforces:
+- **Public hosts:** `mail.<domain>` allows only `/.well-known/*`, `/jmap*`, `/dav/*`, `/auth/*` off-VPN (with `301` CalDAV/CardDAV redirects) and gates admin routes to `10.8.0.0/24`; `ntfy.<domain>` is public for UnifiedPush and token-authenticated notifications.
+- **VPN-only hosts (`git.`, `rss.`, `photos-api.`, `atuin.`):** require `remote_ip 10.8.0.0/24`, returning `404` for any non-VPN client (ignoring spoofed `X-Forwarded-For`).
 
 ---
 
 ## 6. Service Catalog
 
-Services run as **native NixOS modules** (`nixos-26.11`, with documented overlays in `nix/pkgs/` where upstream versions lag) hardened with systemd sandboxing (`ProtectSystem=strict`, `PrivateTmp=true`, `NoNewPrivileges=true`, exposure `<= 4.0`, `NFR-SEC-007`) and `MemoryMax=` limits. Any remaining workload without a native module runs via `virtualisation.oci-containers` (Podman backend) bound strictly to `127.0.0.1` with `@sha256:` digest pins (`ADR-0017`). See [`specs/design.md` §4](./specs/design.md) for the normative module matrix.
+All 9 host services run as **native NixOS modules** (`nixos-26.11`, zero OCI containers) hardened with systemd sandboxing (`ProtectSystem=strict`, `PrivateTmp=true`, `NoNewPrivileges=true`, exposure `<= 4.0`, `NFR-SEC-007`) and `MemoryMax=` limits totalling **~1.3 GB**. See [`specs/design.md` §4](./specs/design.md) for the normative module matrix.
 
-| Service | NixOS Module / Runtime | Hostname / bind | Persistent data (`/srv`) | DB | Consistent backup method | Admin exposure |
-|---|---|---|---|---|---|---|
-| Reverse proxy | `services.caddy` *(active; Ferron deferred per ADR-0018)* | `:80/tcp`, `:443/tcp` | `/srv/caddy` | — | file copy | n/a |
-| Stalwart | `services.stalwart` *(overlay to 1.x if needed)* | `mail.`; `:25,:465,:587,:993`, `127.0.0.1:8080` | `/srv/stalwart` + S3 `mail-blobs` [D9] | RocksDB | Online RocksDB checkpoint; blobs versioned in S3 | VPN (proxy policy) |
-| Git hosting | `services.forgejo` *(pending: `services.soft-serve`)* | `git.`; `<private-ip>:22`, `127.0.0.1:3000` [D7] | `/srv/forgejo` (incl. secrets repo) | SQLite | `sqlite3 .backup` (**critical**: holds secrets repo) | VPN |
-| Ente | `services.ente` *(or loopback OCI; web pending)* | `photos-api.` (`photos.`, `albums.` if web kept) | S3 `ente-photos` | → PostgreSQL | — | CLI only |
-| PostgreSQL | `services.postgresql` *(pinned major 16)* | Local socket / `127.0.0.1:5432` | `/srv/postgresql` | Postgres | `pg_dumpall` | — |
-| ntfy | `services.ntfy-sh` | `ntfy.`; loopback `127.0.0.1:2586` | `/srv/ntfy` | SQLite | `sqlite3 .backup` | n/a |
-| RSS | `services.freshrss` *(pending: `services.miniflux`)* | `rss.` | `/srv/freshrss` (or Postgres) | SQLite / Postgres | `sqlite3 .backup` / `pg_dumpall` | in-app |
-| Linkding | `services.linkding` *(pending: keep or drop)* | `links.` | `/srv/linkding` | SQLite | `sqlite3 .backup` | VPN (Django admin) |
-| Blocky | `services.blocky` | `10.8.0.1:53` tcp/udp | — (declarative Nix config) | — | reproducible from flake | VPN only |
-
-Native execution avoids per-container runtime overhead, keeping steady-state memory well under **2.0 GB** on the 4 GiB host alongside a 2 GiB swapfile.
+| Service | NixOS Module | `MemoryMax` | Exposure / bind | Persistent data (`/srv`) | Backup method |
+|---|---|---|---|---|---|
+| Reverse proxy | `services.caddy` *(Ferron deferred)* | 64 MB | `:443/tcp` only (`*.<domain>` DNS-01) | `/srv/caddy` | reproducible from flake |
+| Stalwart 1.x | `services.stalwart` *(1.x overlay)* | 384 MB | Public `mail.` (`25/443/465/587/993`); VPN admin | `/srv/stalwart` + S3 `mail-blobs` | Online RocksDB checkpoint; blobs versioned in S3 |
+| Git hosting | `services.soft-serve` | 64 MB | **VPN only:** `10.8.0.1:22` SSH + `git.` HTTPS | `/srv/soft-serve` | `sqlite3 .backup` + repos (**critical**: secrets, vault, `chezmoi`) |
+| ntfy | `services.ntfy-sh` | 48 MB | Public `ntfy.`; loopback `127.0.0.1:2586` | `/srv/ntfy` | `sqlite3 .backup` |
+| Blocky DNS | `services.blocky` | 160 MB | **VPN only:** `10.8.0.1:53` tcp/udp | — | reproducible from flake |
+| Ente API | `services.ente` (`museum` only) | 192 MB | **VPN only:** `photos-api.` | S3 `ente-photos` + PostgreSQL | S3 versioned + `us-east-2` replica + `pg_dumpall` |
+| PostgreSQL | `services.postgresql` (`16`) | 256 MB | Local `/run/postgresql` socket | `/srv/postgresql` | `pg_dumpall \| zstd` (Ente + Miniflux + Atuin) |
+| Miniflux | `services.miniflux` | 64 MB | **VPN only:** `rss.` | PostgreSQL (`miniflux`) | `pg_dumpall` |
+| Atuin | `services.atuin` | 64 MB | **VPN only:** `atuin.` | PostgreSQL (`atuin`) | `pg_dumpall` |
 
 ### 6.1 Service notes
 
-- **Stalwart:** TLS for 465/587/993 comes from Stalwart's own ACME client using DNS-01 on Route 53 [D2]. Message bodies and attachments go to `<bucket-prefix>-mail-blobs`; metadata/index stays on `/srv/stalwart` [D9]. Outbound relay is `email-smtp.<sesRegion>.amazonaws.com:587` with STARTTLS and SES Easy DKIM.
-- **Git hosting:** Holds the private ciphertext repo for your Git-synced secret manager (see §6.2) with per-device write deploy keys and non-exempt force-push protection.
-- **Ente:** Mobile and desktop apps point at `https://photos-api.<domain>`, targeting `<bucket-prefix>-ente-photos` (replicated to `us-east-2`).
-- **ntfy:** Declarative `auth-default-access: deny-all`, `auth-users`, `auth-access` (`*:up*:write-only`, `server:alerts:wo`), and `auth-tokens` loaded from `/run/secrets`.
-- **Blocky and `sshd`:** Ordered after `wg0` (`10.8.0.1` bind only).
-### 6.2 Secrets repository (your Git-synced secret manager)
+- **Stalwart 1.x:** DNS-01 ACME for `mail.<domain>` [D2], S3 blob store `<bucket-prefix>-mail-blobs` [D9], SES `:587` relay with Easy DKIM, Auto-ban, and CalDAV **VTODO task lists** (`ADR-0021`).
+- **`soft-serve`:** Holds private repos, the secret manager's ciphertext repo (§6.2), the Obsidian vault (including bookmarks), and `chezmoi` dotfiles. Per-device users scoped strictly to required repos; flake-managed `pre-receive` hook blocks non-FF pushes and branch deletion; 🌸 welcome README.
+- **Ente API:** Mobile and desktop apps point at `https://photos-api.<domain>` over VPN; web apps (`photos.`, `albums.`) dropped (`ADR-0021`).
+- **Miniflux:** Native API for desktop, Fever/Google Reader APIs for phone, Dracula-Sakura CSS applied idempotently via API on switch.
+- **Atuin:** E2E encrypted shell history sync over VPN; `openRegistration = false` after signup; encryption key in offline escrow.
+- **ntfy:** `deny-all` default, `*:up*:write-only` for UnifiedPush, `alerts` & `digest` for `yozakura`, and `agents` with a write-only desktop token (🌸 done, ❓ needs input, 🦇 failed).
 
-Vaultwarden is out of scope. Passwords and secrets come from your own secret manager, which encrypts on the client and syncs through a private Forgejo repo. That changes a few things:
+### 6.2 Secrets, Obsidian vault & `chezmoi` on `soft-serve`
+
+Passwords and secrets come from your own client-encrypted secret manager, synced over VPN through `soft-serve` alongside the Obsidian vault and `chezmoi` dotfiles:
 
 | Concern | Design |
 |---|---|
-| What the server holds | Ciphertext only, in a private repo. Forgejo never sees keys or plaintext |
-| Transport | Git over SSH (`git@git.<domain>:<user>/<secrets-repo>.git`, port 22, key-only auth). **Public by decision (D14)**, so devices sync with or without the tunnel; the server only ever sees ciphertext |
-| Access control | A dedicated Forgejo user or deploy key per device, write access to that one repo only, so a lost device can be revoked alone |
-| Integrity | Protect the default branch against force-push and deletion so a compromised device can't rewrite history; optionally require signed commits |
-| History | Git keeps every past ciphertext forever. Rotating the master key doesn't protect old revisions unless history is rewritten, so treat key rotation as "re-encrypt + rewrite + re-clone everywhere" |
-| Durability | Every device clone is a full replica; Forgejo is restored from restic; the repo can also be mirrored to a second remote |
-| Server-side secrets | Unchanged: the server reads its own secrets from SSM (§8). Your secret manager is for humans and devices |
-| Phone | Termux running your secret manager's CLI, with its own SSH key (D13). A native Android client can replace it later without server changes |
+| What the server holds | Ciphertext only for the secrets repo; private repos for Obsidian vault and `chezmoi` |
+| Transport | **VPN-only** Git over SSH (`git@git.<domain>:<repo>.git`, `10.8.0.1:22`) and token-authenticated HTTPS Git (`https://git.<domain>`) for mobile Obsidian (`ADR-0021` supersedes `D14`) |
+| Access control | One `soft-serve` user per device added as collaborator only on needed repos (phone gets secrets + vault, not `chezmoi`) |
+| Integrity | CI-tested server-side `pre-receive` hook rejects force-pushes and default-branch deletion on secrets, vault, and `chezmoi` |
+| Durability | Every device clone is a full replica; `/srv/soft-serve` is backed up nightly via `rustic`; optional allowlisted `post-receive` mirror to GitHub (off by default) |
+| Phone | Termux running your secret manager's CLI over WireGuard (`ADR-0013`) |
 
-### 6.3 Quadlet dependency order
+### 6.3 Systemd startup order
 
 ```
-wg-quick@wg0 ──► blocky
-selfhosted.network ──► postgres ──► ente-museum ──► ente-web
-                   ├─► stalwart ──► (forgejo, ente-museum use it for SMTP; soft dependency)
-                   ├─► forgejo, ntfy, freshrss, linkding
-                   └─► caddy  (Wants= all upstreams; starts last)
+selfhost-secrets.service (yozakura secrets → tmpfs /run/secrets)
+  ├──► wireguard-wg0 ──► blocky, sshd (10.8.0.1:2222), soft-serve (10.8.0.1:22)
+  ├──► postgresql ──► ente-museum, miniflux, atuin
+  ├──► stalwart, ntfy-sh
+  └──► caddy (starts after upstreams; serves :443/tcp wildcard DNS-01)
 ```
 
 ---
@@ -387,7 +365,7 @@ selfhosted.network ──► postgres ──► ente-museum ──► ente-web
 Inbound:   Internet MTA ──25──► Stalwart ──► mailbox (RocksDB)
 Clients:   IMAPS 993 / Submission 465,587 / JMAP + CalDAV + CardDAV via Caddy 443
 Outbound:  Client ─► Stalwart (submission, auth) ─► SES SMTP :587 ─► Internet
-App mail:  Forgejo, Ente ─► stalwart:587 (internal, per-app creds) ─► SES
+App mail:  Ente ─► stalwart:587 (internal `ente@` creds) ─► SES
 ```
 
 | Concern | Decision |
@@ -408,31 +386,30 @@ App mail:  Forgejo, Ente ─► stalwart:587 (internal, per-app creds) ─► SE
 
 | Secret | Generated | Stored | Consumed by |
 |---|---|---|---|
-| WireGuard server private key | Once, by `scripts/gen-wireguard.sh` | SSM `/selfhost/wireguard/server_key` | bootstrap → `/etc/wireguard/wg0.conf` |
-| WireGuard peer keys | Once | Peer devices + password manager | clients |
-| restic repository password | Once | SSM `/selfhost/restic/password` **and offline copy** | backup script |
-| SES SMTP user/password | IAM user + derivation (manual/custom resource) | SSM | Stalwart |
-| Ente `key.encryption`, `key.hash`, `jwt.secret` | `gen-random-keys` | SSM | museum.yaml |
-| Postgres password | Random | SSM | museum, postgres |
-| Per-app SMTP creds | Once | SSM + Stalwart | apps |
-| ntfy `server` token | Once | SSM | backup script, alerts |
-| Forgejo `SECRET_KEY`, `INTERNAL_TOKEN` | Once | SSM | forgejo |
-| SSH host keys | Once | SSM (or accept a host key change on restore) | sshd |
+| WireGuard server private key | Once (`scripts/gen-wireguard.sh`) | SSM `/vixygrey-server/wireguard/*` | `yozakura secrets` → `/run/secrets/wg-server-private-key` |
+| WireGuard peer keys | Once | `.secrets/clients/` + secret manager | clients |
+| `rustic`/`restic` repository password | Once | SSM `/vixygrey-server/restic/password` **+ offline escrow** | `backup.nix` (`/run/secrets/restic-password`) |
+| SES SMTP user/password | IAM user + SigV4 derivation | SSM | Stalwart |
+| Ente `key.encryption`, `key.hash`, `jwt.secret`, DB & SMTP | Once | SSM | `services.ente` |
+| Miniflux admin credentials | Once | SSM | `services.miniflux` (`adminCredentialsFile`) |
+| `ntfy` admin/server hashes & `server`/`agents` tokens | Once | SSM (desktop `agents` plaintext in secret manager only) | `services.ntfy-sh`, `yozakura` |
+| `soft-serve` admin pubkey & SSH host Ed25519 key | Once | SSM | `services.soft-serve`, `services.openssh` |
+| Client-only keys (`drive-crypt`, `archive-crypt`, **Atuin** key) | On devices | Secret manager **+ offline escrow** (never in SSM or on host) | Desktop / phone clients |
 
 ### 8.2 Rules
 
-1. No secret appears in the CDK source, the config bundle, or the Git history. Templates reference placeholders that bootstrap renders from SSM.
-2. Rendered files are `0600 root:root` under `/etc/selfhost/secrets/` and injected through Quadlet `EnvironmentFile=` or a bind mount.
-3. Rotation: SES SMTP and any IAM-user keys yearly; restic password never (re-keying is possible with `restic key add/remove`).
-4. **Bootstrapping the bootstrap:** the restic password and the SSM parameter names have to be recoverable without the server. Keep them in your secret manager *and* in an offline escrow. Because every device holds a full clone of the secrets repo, you can read the restic password even when the server is gone.
+1. No secret (and no `sops-nix`/`agenix` ciphertext) appears in CDK source, Nix files, or Git history.
+2. `yozakura secrets` writes runtime secrets strictly onto **tmpfs** `/run/secrets/` (`0400`, owned by the consuming pinned UID); zero secret values enter world-readable `/nix/store`.
+3. Rotation: SES SMTP and optional fallback IAM-user keys yearly (90 days for optional `phone-drive`).
+4. **Offline escrow:** Keep the `rustic`/`restic` password, `drive-crypt` & `archive-crypt` keys, and the **Atuin** encryption key in the secret manager *and* in an offline physical/hardware escrow (`docs/runbooks/crypt-key-escrow.md`).
 
 ### 8.3 Human identities
 
 | Human | Identity | Scope |
 |---|---|---|
 | Admin (AWS) | IAM Identity Center user, MFA | CDK deploy, SSM break-glass |
-| Admin (desktop AI) | Identity Center permission set `BedrockInvoke` (+ optional S3 read) | Bedrock only |
-| App accounts | Per-app local accounts. SSO/OIDC is out of scope for v1 | — |
+| Admin (desktop) | Identity Center permission sets `BedrockInvoke`, `DriveSync`, `ArchiveWrite` | Direct HTTPS to Bedrock and S3 (`-drive`, `-archive`) |
+| App accounts | Per-app local accounts (`soft-serve` per-device users, Stalwart, Miniflux, Atuin, Ente) | — |
 
 ---
 
@@ -442,16 +419,16 @@ App mail:  Forgejo, Ente ─► stalwart:587 (internal, per-app creds) ─► SE
 |---|---|---|---|
 | Photos/videos | S3 `ente-photos` (E2EE ciphertext) | S3 versioning + **replica in us-east-2** [D12] | Ciphertext is useless without user keys |
 | Mail bodies | S3 `mail-blobs` | S3 versioning (30 days of noncurrent) | [D9] |
-| Mail index | EBS `/srv/stalwart` | restic daily (Stalwart export) | Rebuildable only from the export, so it's backed up |
-| Git repos | EBS `/srv/forgejo` | restic daily, plus clones on clients | |
-| Secrets repo (ciphertext) | EBS `/srv/forgejo` | Every device clone, restic daily, optional second Git remote | Highest priority |
-| Small app DBs | EBS `/srv/*` | restic daily | |
+| Mail index | EBS `/srv/stalwart` | `rustic` daily (Stalwart online checkpoint) | Zero-downtime online checkpoint |
+| Git repos (secrets, Obsidian vault, `chezmoi`, private) | EBS `/srv/soft-serve` | Every device clone + `rustic` daily + optional GitHub mirror | Highest priority |
+| Shared PostgreSQL (Ente, Miniflux, Atuin) | EBS `/srv/postgresql` | `rustic` daily (`pg_dumpall \| zstd`) | Upgraded together on major PG bumps |
+| `ntfy` DB | EBS `/srv/ntfy` | `rustic` daily (`sqlite3 .backup`) | |
 | Documents & media (`drive-crypt`) | S3 `<bucket-prefix>-drive` (`INTELLIGENT_TIERING`) + desktop local docs | `us-east-2` `<bucket-prefix>-drive-replica` (delete-marker replication off) | Zero-knowledge `rclone crypt`; desktop `bisync` for `docs/`; on-demand mount/copy for `media/`; offline key escrow required |
 | Cold archives (`archive-crypt`) | S3 `<bucket-prefix>-archive` (`DEEP_ARCHIVE`) | Multi-AZ S3 durability (no CRR by default) | S3 Object Lock governance (1 year); hours to restore; offline key escrow required |
-| Host config | Git (this repo) + config bundle in S3 | — | Rebuildable |
-| Secrets | SSM Parameter Store | Offline escrow for `rustic`/`restic` password + `drive-crypt` / `archive-crypt` keys | Crypt keys never stored in SSM or on EC2 |
-**Growth watchlist:** `/srv` usage (alarm at 75%), Stalwart store size, Forgejo LFS, and container image cache on the root volume (`podman image prune` weekly).
+| Host config | Git (this repo flake) + signed closures in `<bucket-prefix>-nix-cache` | — | Reproducible from `flake.lock` |
+| Secrets | SSM Parameter Store | Offline escrow for `rustic`/`restic`, `drive-crypt`, `archive-crypt`, and Atuin keys | Client keys never stored in SSM or on `yozakura` |
 
+**Growth watchlist:** `/srv` usage (alarm at 75%), Stalwart store size, `/nix/store` size (weekly `nix.gc` + reported in `yozakura digest`).
 ---
 
 ## 10. Backup & Disaster Recovery
@@ -514,15 +491,18 @@ Repository: `${bucketPrefix}-ec2-backups` (S3 Standard, IMDSv2 instance profile)
 
 | Signal | Source | Destination |
 |---|---|---|
-| Host/system impairment | CloudWatch status checks | SNS → email; auto-recover |
-| Backup success | Custom metric + ntfy | CloudWatch alarm on missing data; ntfy `alerts` |
-| Container failure | systemd `OnFailure=notify-ntfy@%n.service` | ntfy `alerts` |
-| Disk usage > 75% | Small timer script | ntfy + metric |
-| Cert expiry < 14 days | Timer script (Caddy + Stalwart) | ntfy |
-| Cost / egress | AWS Budgets | email |
+| Host/system impairment | CloudWatch `yozakura-*` status checks | SNS → email; auto-recover |
+| Public endpoint outage | Route 53 health checks (`mail.` HTTPS/TCP25, `ntfy.` HTTPS) | CloudWatch alarm → SNS → email |
+| Backup success | Custom metric `VixygreyServer/BackupSuccess` + ntfy | CloudWatch alarm on missing data > 26 h; ntfy `alerts` |
+| Service failure | systemd `OnFailure=notify-ntfy@%n.service` | ntfy `alerts` (🦇 `bat`) |
+| Disk usage > 75% | `disk-check.timer` | ntfy `alerts` + CloudWatch metric |
+| Cert expiry < 14 days | `cert-check.timer` (wildcard `*.<domain>` + Stalwart `:993`) | ntfy `alerts` + `yozakura digest` |
+| Weekly health & cost digest | `yozakura digest` (Sunday evening UTC) | ntfy `digest` (🌸 `cherry_blossom`, Markdown) |
+| Agent run notifications | Desktop harness → ntfy `agents` (write-only token) | Phone ntfy (🌸 done, ❓ input, 🦇 failed) |
+| Cost / egress / Bedrock | AWS Budgets + AWS AI Cost Budget | email / SNS |
 | Mail bounce/complaint rate | SES configuration set → SNS | email |
 
-Rule of thumb: anything that can take the host down alerts **through AWS**; routine app signals go through ntfy.
+Rule of thumb: anything that can take the host or public endpoints down alerts **through AWS**; routine app signals, agent pushes, and weekly digests flow through ntfy.
 
 ---
 
@@ -534,15 +514,16 @@ Client choice is personal and isn't prescribed here [D11]. Any client that speak
 
 | Function | Protocol | Endpoint |
 |---|---|---|
-| VPN | WireGuard (split tunnel + full-tunnel profile) | peer `10.8.0.3` |
+| VPN | WireGuard (split tunnel + full-tunnel profile) | peer `10.8.0.3` (`yozakura`) |
 | Mail | JMAP (or IMAP 993 + submission 465/587) | `https://mail.<domain>/.well-known/jmap` |
-| Calendar / contacts | CalDAV / CardDAV | `https://mail.<domain>` (SRV and `/.well-known` discovery) |
+| Calendar / contacts / tasks | CalDAV (events + **VTODO tasks**) / CardDAV | `https://mail.<domain>` (SRV and `/.well-known` discovery) |
 | Drive (documents & media) | `rclone crypt` direct to S3 (`DriveSync` SSO profile) | `s3://<bucket-prefix>-drive` (`docs/` via scheduled `bisync`; `media/` via `mount` / `copy`) |
 | Cold archives | `rclone crypt` direct to S3 (`ArchiveWrite` SSO profile) | `s3://<bucket-prefix>-archive` (`DEEP_ARCHIVE`, Object Lock) |
-| Git | Git over SSH | `git@git.<domain>:<user>/<repo>.git` |
-| Passwords / secrets | Your secret manager over Git/SSH | `git@git.<domain>:<user>/<secrets-repo>.git` |
-| RSS | Google Reader API | `https://rss.<domain>` |
-| Notifications | ntfy HTTP/WebSocket | `https://ntfy.<domain>` |
+| Git (secrets, Obsidian vault, `chezmoi`, private) | **VPN-only** Git over SSH (`10.8.0.1:22`, per-device user) | `git@git.<domain>:<repo>.git` |
+| Photos | **VPN-only** Ente desktop app | `https://photos-api.<domain>` |
+| RSS | **VPN-only** Miniflux native API | `https://rss.<domain>` |
+| Shell history | **VPN-only** Atuin E2EE sync | `https://atuin.<domain>` |
+| Notifications & agents | ntfy HTTP/WebSocket (`agents` write-only desktop token) | `https://ntfy.<domain>` |
 | AI coding/specs | Bedrock with IAM Identity Center credentials (§14) | Bedrock in `bedrockRegions` |
 
 ### 13.2 Mobile (CalyxOS)
@@ -551,16 +532,15 @@ Apps are named only where the server depends on them [D11].
 
 | Function | App / protocol | Notes |
 |---|---|---|
-| VPN + DNS | **WireGuard** app | DNS `10.8.0.1`; per-app exclusions for video streaming and sites that block AWS addresses |
-| Push | **ntfy** app as UnifiedPush distributor | Needs the `up*` write ACL |
-| Photos | **Ente Photos** app | Custom server `https://photos-api.<domain>` |
-| Passwords / secrets | **Termux** + your secret manager's CLI [D13] | Own SSH key; Git over SSH to Forgejo |
-| Drive (on demand) | **Termux** + `rclone` (`drive-crypt`) | IAM Identity Center device-code login (`DriveSync`), or documented `phone-drive` fallback IAM user; no background sync; no archive access |
+| VPN + DNS | **WireGuard** app (full tunnel) | DNS `10.8.0.1`; required for Git/Ente/Miniflux; per-app exclusions for video streaming |
+| Push & agent alerts | **ntfy** app as UnifiedPush distributor | `up*` write ACL; subscribes to `alerts`, `digest`, and `agents` |
+| Photos | **Ente Photos** app (VPN-only) | Custom server `https://photos-api.<domain>` |
+| Passwords / secrets | **Termux** + your secret manager's CLI over VPN [D13] | Dedicated phone `soft-serve` user (secrets + vault only) |
+| Notes / bookmarks | **Obsidian** mobile Git plugin over VPN | Token-authenticated HTTPS Git (`https://git.<domain>`) |
+| Drive (on demand) | **Termux** + `rclone` (`drive-crypt`) | IAM Identity Center device-code login (`DriveSync`), or documented `phone-drive` fallback; no archive access |
 | Mail | IMAP / SMTP submission | IMAP IDLE for push |
-| Calendar / contacts | CalDAV / CardDAV | Periodic sync unless WebDAV-Push is verified |
-| RSS | Google Reader API | |
-| Bookmarks | Linkding web UI | |
-
+| Calendar / contacts / tasks | CalDAV (incl. VTODO) / CardDAV | Periodic sync unless WebDAV-Push is verified |
+| RSS | Fever or Google Reader API (Miniflux, VPN-only) | `https://rss.<domain>` |
 Upstream note: CalyxOS has been releasing again since mid-2026 after a long pause. GrapheneOS (on Pixel) is the fallback if that changes; nothing server-side depends on the phone OS.
 
 ---
@@ -586,32 +566,31 @@ Upstream note: CalyxOS has been releasing again since mid-2026 after a long paus
 | Consumer | Budget |
 |---|---|
 | Kernel, systemd, sshd, WireGuard, journald | ~350 MB |
-| Containers (sum of caps across 10 services, §6) | ~2.0 GB |
-| Page cache / headroom | ~1.6 GB |
-| Swap/zram safety net | 2 GB |
+| 9 native NixOS services (sum of `MemoryMax=` caps, §6) | **~1.3 GB** |
+| Page cache / headroom (on 4 GiB `t4g.medium`) | ~2.3 GB |
+| Swap safety net | 2 GB |
 
-If sustained usage goes above 80%, move to `t4g.large` (8 GiB). The upgrade is a one-line CDK change plus a stop/start.
+Phase 5 (`T5.7`) runs a 7-day sizing measurement: if peak usage leaves at least `40%` headroom on `2 GB`, `ADR-0021` records the option to move down to `t4g.small`; otherwise stay on `t4g.medium`.
 
-### 15.2 Indicative monthly cost (us-west-2 on-demand list prices, which match us-east-1 for these items as far as I know; verify in the AWS Pricing Calculator)
+### 15.2 Indicative monthly cost (us-west-2 on-demand list prices; verify in the AWS Pricing Calculator)
 
 | Item | Approx. USD/mo |
 |---|---|
-| t4g.medium on-demand (730 h) | ~24.50 |
+| t4g.medium on-demand (730 h) *(or ~$12.25 if downsized to t4g.small)* | ~24.50 |
 | Public IPv4 (EIP, attached) | ~3.65 |
-| EBS gp3 60 GB (root 20 + data 40) | ~4.80 |
+| EBS gp3 70 GB (root 30 + data 40) | ~5.60 |
 | EBS snapshots (incremental, DLM) | ~1–3 |
-| S3 Standard (photos + mail blobs + backups, e.g. 170 GB) | ~3.90 |
+| S3 Standard (photos + mail blobs + backups + nix-cache) | ~3.90 |
 | S3 Intelligent-Tiering (`-drive` + `us-east-2` `-drive-replica` + replication transfer) | ~2× drive storage + ~$0.02/GB replicated |
 | S3 Glacier Deep Archive (`-archive`, 180-day min, retrieval fees when thawed) | ~$1/TB/mo |
 | Photo replica in us-east-2 (e.g. 150 GB) + replication transfer | ~3.50 + ~$0.02/GB replicated |
 | CPU surplus credits (unlimited mode, D5) | 0 normally; alarmed |
-| S3 requests | <1 |
-| SES (low volume) | <1 |
-| Route 53 hosted zone | 0.50 |
+| S3 requests & SES (low volume) | <1 |
+| Route 53 hosted zone + 3 health checks | ~2.00 |
 | Data transfer out (incl. direct S3 video streaming) | 0 within the 100 GB/mo free allowance (watched by egress budget) |
-| CloudWatch alarms (a handful) | ~0.50 |
-| **Baseline** | **≈ $45–52** + Bedrock usage |
-Levers: a 1-year Compute Savings Plan (roughly a third off compute), keeping photos on S3 Intelligent-Tiering, and watching egress if family members are added.
+| CloudWatch alarms | ~0.80 |
+| **Baseline** | **≈ $46–54** + Bedrock usage |
+Levers: a 1-year Compute Savings Plan (~33% off compute) or downsizing to `t4g.small` if the Phase 5 7-day check confirms >= 40% headroom.
 
 ---
 
@@ -622,54 +601,57 @@ Levers: a 1-year Compute Savings Plan (roughly a third off compute), keeping pho
 ├── README.md
 ├── OVERVIEW.md                  ← this document
 ├── AGENTS.md
-├── flake.nix / flake.lock       ← NixOS host flake (pinned to nixos-26.11)
+├── flake.nix / flake.lock       ← NixOS host flake (nixos-26.11 + vixygrey-linux-setup palette)
 ├── nix/
 │   ├── hosts/server/
-│   │   ├── default.nix          (imports, networking, nix.gc, boot generation limit)
-│   │   ├── hardware-ec2.nix     (amazon-image, amazon-init=false, /srv label mount, swap)
-│   │   ├── users.nix            (pinned static UIDs/GIDs for all services)
-│   │   ├── firewall.nix         (declarative networking.nftables)
+│   │   ├── default.nix          (hostname = yozakura, nix.gc, boot generation limit = 10)
+│   │   ├── hardware-ec2.nix     (amazon-image, amazon-init=false, /srv label mount, 2G swap)
+│   │   ├── users.nix            (pinned static UIDs/GIDs + Home Manager Dracula-Sakura admin shell)
+│   │   ├── firewall.nix         (declarative 6-port networking.nftables)
 │   │   ├── wireguard.nix        (wg0 10.8.0.1/24)
-│   │   ├── secrets.nix          (selfhost-secrets.service: SSM → tmpfs /run/secrets)
+│   │   ├── secrets.nix          (selfhost-secrets.service calling yozakura secrets → tmpfs /run/secrets)
+│   │   ├── theme.nix            (Dracula-Sakura generator from linux-setup theme/palette.json)
 │   │   ├── backup.nix           (rustic nightly backup + weekly restic check)
-│   │   └── services/*.nix       (one systemd-sandboxed module per service)
-│   ├── pkgs/                    (documented package overlays/overrides)
-│   └── lib/                     (shared hostname list & systemd hardening preset)
+│   │   ├── digest.nix           (weekly yozakura digest timer + yozakura motd login banner)
+│   │   └── services/*.nix       (blocky, caddy, soft-serve, stalwart, ntfy, postgresql, ente, miniflux, atuin)
+│   ├── pkgs/                    (documented overrides: Stalwart 1.x, yozakura)
+│   └── lib/                     (shared tagged hostnames list, systemd hardening preset, palette helpers)
+├── agent/                       ← Rust host crate `yozakura` (secrets, digest, motd; aarch64-musl, rustls-only)
 ├── cdk/
 │   ├── bin/app.ts
 │   ├── lib/
 │   │   ├── selfhost-stack.ts
 │   │   ├── replica-stack.ts     (photo & drive replica buckets in us-east-2)
 │   │   ├── constructs/
-│   │   │   ├── networking.ts    (VPC, SG, EIP, S3 gateway endpoint)
-│   │   │   ├── storage.ts       (5 primary buckets, versioning, Intelligent-Tiering, Object Lock, CRR, CORS)
+│   │   │   ├── networking.ts    (VPC, 6-port SG, EIP, S3 gateway endpoint)
+│   │   │   ├── storage.ts       (5 primary buckets, versioning, Intelligent-Tiering, Object Lock, CRR)
 │   │   │   ├── nix-cache.ts     (<bucket-prefix>-nix-cache bucket, 90d lifecycle)
 │   │   │   ├── deploy.ts        (GitHub OIDC deploy & AMI roles, Selfhost-Switch SSM document)
-│   │   │   ├── compute.ts       (launch template w/ custom AMI, 30 GB root, instance role, /srv volume)
-│   │   │   ├── dns-mail.ts      (9 A records, mail DNS, SES identity, MAIL FROM)
+│   │   │   ├── compute.ts       (launch template w/ custom AMI, 30 GB root, instance role + digest IAM, /srv)
+│   │   │   ├── dns-mail.ts      (public-only mail/ntfy A records, mail DNS, SES identity, MAIL FROM)
 │   │   │   ├── secrets.ts       (SSM parameter paths, IAM users for SES/fallbacks)
 │   │   │   ├── sso-device-access.ts (IAM Identity Center BedrockInvoke, DriveSync, ArchiveWrite)
-│   │   │   ├── monitoring.ts    (alarms, SNS, DLM)
+│   │   │   ├── monitoring.ts    (yozakura-* alarms, 3 Route 53 health checks, SNS, DLM)
 │   │   │   └── budgets.ts
 │   │   └── props.ts             (typed stack props)
 │   ├── cdk.json
 │   ├── package.json
 │   └── tsconfig.json
 ├── .github/workflows/
-│   ├── ci.yml                   (privacy, commits, CDK, markdown)
-│   ├── nix.yml                  (nix fmt/statix/deadnix/flake check, ARM64 build, sign, S3 push, Selfhost-Switch)
+│   ├── ci.yml                   (privacy, commits, Rust yozakura, CDK, markdown)
+│   ├── nix.yml                  (nix fmt/statix/deadnix/flake check + soft-serve hook test + ARM64 deploy)
 │   ├── ami.yml                  (manual-dispatch flake AMI build + VM Import + RegisterImage)
 │   └── flake-update.yml         (weekly scheduled flake.lock bump PR)
 ├── clients/
-│   ├── desktop/                 (endpoint reference, WireGuard profiles, Bedrock/Drive/Archive SSO policies, rclone crypt + bisync templates)
-│   └── mobile/                  (setup checklist: WireGuard, ntfy, Ente, Termux + secrets CLI + on-demand rclone drive)
+│   ├── desktop/                 (protocol reference, WG profiles, SSO policies, rclone crypt + bisync, ntfy agents)
+│   └── mobile/                  (WireGuard, ntfy, Ente, Obsidian HTTPS Git, Miniflux, Termux secrets + rclone)
 ├── scripts/
 │   ├── gen-wireguard.sh
 │   ├── seed-secrets.sh          (writes SSM SecureStrings)
 │   ├── check-privacy.sh
-│   └── verify.sh                (DNS, TLS, port scan, systemd-analyze security, mail auth checks)
+│   └── verify.sh                (6-port nmap, DNS split, TLS, systemd-analyze security, health checks)
 ├── specs/
-│   └── adr/                     (architecture decision records)
+│   └── adr/                     (ADR-0001 through ADR-0021)
 └── docs/
     └── runbooks/
         ├── deploy.md            (first deploy: AMI → CDK → first Selfhost-Switch)
@@ -677,20 +659,21 @@ Levers: a 1-year Compute Savings Plan (roughly a third off compute), keeping pho
         ├── kernel-reboot.md     (scheduled kernel-diff reboot window)
         ├── replace-instance.md  (AMI rebuild + deliberate instance replacement)
         ├── cache-gc.md          (Nix S3 binary cache lifecycle & GC)
-        ├── crypt-key-escrow.md  (rclone crypt key custody & recovery)
+        ├── crypt-key-escrow.md  (rclone crypt + Atuin + rustic/restic key escrow & recovery)
         ├── archive-restore.md   (Glacier Deep Archive restore)
-        ├── lost-device.md       (WG, deploy key, Identity Center / phone-drive revocation)
+        ├── git-migration.md     (migrating Obsidian vault & chezmoi off GitHub onto soft-serve)
+        ├── lost-device.md       (WG, soft-serve user, ntfy token, Atuin, Identity Center / phone-drive revocation)
         ├── ses-production.md
         ├── restore.md           (dual rustic/restic bare-metal restore)
-        ├── upgrade-major.md
+        ├── upgrade-major.md     (NixOS release + shared PostgreSQL major upgrade)
         └── rotate-secrets.md
 ```
 
 ### Deliverables
 
-1. CDK project (`cdk/`): VPC, SG, EIP, 5 primary + 2 replica S3 buckets, Nix binary cache bucket, GitHub OIDC deploy & AMI roles, `Selfhost-Switch` SSM document, Route 53/SES, IAM Identity Center permission sets, alarms, and budgets.
-2. NixOS flake (`flake.nix`, `nix/`): declarative EC2 host, custom ARM64 AMI target, pinned `users.nix`, native `nftables`, WireGuard, tmpfs `selfhost-secrets.service`, systemd-sandboxed services, and `backup.nix`.
-3. CI workflows (`.github/workflows/`): Nix lint/check/build/sign/pull-deploy, manual AMI builder, weekly `flake.lock` updates, privacy/secret scanning, and CDK tests.
+1. CDK project (`cdk/`): VPC, 6-port SG, EIP, 5 primary + 2 replica S3 buckets, Nix binary cache bucket, GitHub OIDC deploy & AMI roles, `Selfhost-Switch` SSM document, public-only Route 53/SES, 3 Route 53 health checks, IAM Identity Center permission sets, `yozakura-*` alarms, and budgets.
+2. NixOS flake (`flake.nix`, `nix/`) & Rust binary (`agent/` -> `yozakura`): declarative `yozakura` EC2 host, custom ARM64 AMI, Dracula-Sakura theme from `vixygrey-linux-setup` `palette.json`, 9 native systemd-sandboxed services, `backup.nix`, `digest.nix`, and `motd`.
+3. CI workflows (`.github/workflows/`): Nix lint/check/hook-test/build/sign/pull-deploy, manual AMI builder, weekly `flake.lock` updates, Rust `yozakura` checks, privacy/secret scanning, and CDK tests.
 4. Runbooks and `scripts/verify.sh` covering the success criteria in §1.4.
 
 ---
@@ -714,36 +697,37 @@ Levers: a 1-year Compute Savings Plan (roughly a third off compute), keeping pho
      custom NixOS AMI boots with virtualisation.amazon-init.enable = false
      /srv EBS volume formatted once (label srv) if empty and mounted at /srv
      selfhost-secrets.service fetches /vixygrey-server/* → tmpfs /run/secrets (0400)
-     wg0, native nftables, sshd (10.8.0.1:22), Blocky, Caddy, and enabled services start
+     wg0, native 6-port nftables, sshd (10.8.0.1:2222), soft-serve (10.8.0.1:22), Blocky, Caddy (wildcard DNS-01), and all 9 services start
 6. Manual: one-time rustic/restic init, verify AWS AI Cost Budget, SES production access request,
            Anthropic model access in Bedrock, EIP rDNS request (optional)
-7. App first-run: verify locked signups; create the private secrets repo, add per-device write deploy keys, protect default branch for all pushers
-8. scripts/verify.sh + mandatory go-live restore, bisync & Deep Archive drills (T5.6)
+7. App first-run: provision soft-serve per-device users & verify pre-receive hooks; create Atuin account & close registration;
+           provision default Stalwart CalDAV task list; migrate Obsidian vault & chezmoi off GitHub
+8. scripts/verify.sh + mandatory go-live restore, bisync & Deep Archive drills (T5.6) + 7-day sizing check (T5.7)
 ```
 
 ### 17.3 Host configuration change
 
-Edit under `nix/`, open a PR (`nix flake check`, `statix`, `deadnix`, `nix fmt` run in CI), and merge to `main`. `.github/workflows/nix.yml` builds the ARM64 closure, signs and pushes it to `<bucket-prefix>-nix-cache`, updates `/vixygrey-server/deploy/system-path`, and triggers `Selfhost-Switch` via SSM Run Command. No `cdk deploy` and no instance replacement.
+Edit under `nix/` or `agent/`, open a PR (`nix flake check`, `statix`, `deadnix`, `nix fmt`, `soft-serve` hook test, and Cargo checks run in CI), and merge to `main`. `.github/workflows/nix.yml` builds the ARM64 closure, signs and pushes it to `<bucket-prefix>-nix-cache`, updates `/vixygrey-server/deploy/system-path`, and triggers `Selfhost-Switch` via SSM Run Command. No `cdk deploy` and no instance replacement.
 
 ### 17.4 Verification checklist
 
-- [ ] `nmap -Pn -p- <EIP>` shows only 22, 25, 80, 443, 465, 587, 993 (TCP) and 51820 (UDP, using `-sU`)
-- [ ] Off-VPN: `/admin` on each host returns 404. On-VPN: it loads
-- [ ] `dig @10.8.0.1 git.<domain>` → `10.8.0.1`; `dig @1.1.1.1 git.<domain>` → EIP
+- [ ] `nmap -Pn -p- <EIP>` shows only 25, 443, 465, 587, 993 (TCP) and 51820 (UDP); TCP `22` and `80` are filtered
+- [ ] Off-VPN: `mail.` admin and `git.`/`rss.`/`photos-api.`/`atuin.` return 404 (Dracula-Sakura page). On-VPN: they load
+- [ ] `dig @10.8.0.1 git.<domain>` → `10.8.0.1`; `dig @1.1.1.1 git.<domain>` → `NXDOMAIN`; `dig @1.1.1.1 mail.<domain>` → EIP
 - [ ] SPF, DKIM and DMARC all pass on a message to an external mailbox (check headers)
-- [ ] Inbound mail from an external provider arrives; IMAP/JMAP/CalDAV/CardDAV work
+- [ ] Inbound mail arrives; IMAP/JMAP/CalDAV (incl. VTODO tasks)/CardDAV work
 - [ ] Desktop `rclone bisync --resync` syncs `drive-crypt:docs` cleanly (and replicates to `us-east-2`), and a `DEEP_ARCHIVE` upload + `rclone backend restore` round-trip succeeds on `archive-crypt:`
-- [ ] An Ente upload from phone and web succeeds; a public album opens on `albums.`
-- [ ] UnifiedPush registration via ntfy works for at least one app
-- [ ] A backup run succeeds; the heartbeat metric is present; `restic snapshots` lists it
-- [ ] The quarterly restore drill completes inside the RTO
+- [ ] Ente mobile & desktop uploads succeed over VPN against `photos-api.`; replicate to `us-east-2`
+- [ ] UnifiedPush via ntfy works; `agents` write-only token and weekly `yozakura digest` deliver cleanly
+- [ ] A `rustic` backup succeeds; heartbeat metric is present; `restic snapshots` and `restic check` pass
+- [ ] `systemd-analyze security` reports `<= 4.0` across all native services; Route 53 health checks report `Healthy`
+- [ ] The go-live & quarterly restore drills complete inside the 2-hour RTO (alternating `rustic` / `restic`)
 
 ---
 
 ## 18. Decisions
 
-All core D-list decisions settled 2026-12-10 (`ADR-0001` to `ADR-0014`). Post-D-list architecture records cover the Git-synced secret manager (`ADR-0015`), split-horizon DNS (`ADR-0016`), Renovate SHA256 digest pinning (`ADR-0017`), and Rust tooling adoption & gates (`ADR-0018`) in [`specs/adr/`](./specs/adr/README.md).
-
+Core D-list decisions settled 2026-12-10 (`ADR-0001` to `ADR-0014`, with `D7` and `D14` later superseded by `ADR-0021`). Post-D-list architecture records (`ADR-0015` to `ADR-0021`) cover the Git-synced secret manager, split-horizon DNS, Renovate digest pinning, Rust tooling, direct-to-S3 `rclone crypt` storage, the flake-defined NixOS host, and VPN-only service consolidation + Dracula-Sakura (`yozakura`) theme in [`specs/adr/`](./specs/adr/README.md).
 | # | Decision | Outcome | Notes |
 |---|---|---|---|
 | D1 | Desktop tunnel mode | **Split tunnel** + a full-tunnel profile for untrusted Wi-Fi | Admin access works either way through split DNS. EC2 egress is a data-center IP that strict sites still challenge; see the home exit node in §18.1 |
@@ -752,22 +736,21 @@ All core D-list decisions settled 2026-12-10 (`ADR-0001` to `ADR-0014`). Post-D-
 | D4 | Bedrock access | **Desktop IAM Identity Center (SSO)** | No Bedrock permission on the server |
 | D5 | CPU credit mode | **Unlimited + `CPUSurplusCreditsCharged` alarm** | Never throttles; surplus charges are alarmed |
 | D6 | IPv6 | **Off for v1** | IPv6 security-group rules removed |
-| D7 | Forgejo SSH port | **22** | Published on the private ENI address; host sshd is VPN-only on `10.8.0.1:22` |
-| D8 | Separate data volume | **Yes**: 20 GB root + 40 GB `/srv` | Data volume retained on instance replacement |
-| D9 | Mail store | **S3 blob store from day one** | New bucket `<domain>-mail-blobs`; index stays on `/srv` |
+| D7 | Git SSH port *(superseded by ADR-0021)* | **VPN-only `10.8.0.1:22` (`soft-serve`)**; host `sshd` on `10.8.0.1:2222` | Public TCP `22` removed from SG and `nftables` |
+| D8 | Separate data volume | **Yes**: 30 GB root + 40 GB `/srv` (mounted by label `srv`) | Data volume retained on instance replacement; pinned UIDs/GIDs in `users.nix` |
+| D9 | Mail store | **S3 blob store from day one** | `<bucket-prefix>-mail-blobs`; index stays on `/srv/stalwart` |
 | D10 | Region | **us-west-2 (Oregon)** | SES in us-west-2 too; confirm Bedrock model IDs with `list-inference-profiles` before building |
 | D11 | Client apps in docs | **Don't name desktop apps**; name mobile apps only where the server depends on them | Docs describe protocols and endpoints |
-| D12 | Photo replication | **Cross-region replication from day one** to us-east-2 | Separate stack; S3 service role; delete markers not replicated |
-| D13 | Secrets on the phone | **Termux + your CLI** | A native client can replace it later without server changes |
-| D14 | Secrets sync reachability | **Public SSH, key-only** | Per-device keys, branch protection, ciphertext only |
-
+| D12 | Photo & drive replication | **Cross-region replication from day one** to us-east-2 | Separate stack; S3 service roles; delete markers not replicated (`ADR-0012`, `ADR-0019`) |
+| D13 | Secrets on the phone | **Termux + your CLI** (over WireGuard) | Dedicated phone `soft-serve` user |
+| D14 | Secrets sync reachability *(superseded by ADR-0021)* | **VPN-only** via `soft-serve` | Per-device users, CI-tested `pre-receive` hook, ciphertext only |
 ### 18.1 Future add-ons
 
 | Add-on | What it gives | Shape |
 |---|---|---|
 | **Home exit node** (from D1) | A residential egress IP when away from home, so strict sites stop challenging VPN traffic | An always-on box at home (Pi or router) joins WireGuard as a peer. EC2 stays the hub for services; internet-bound traffic from roaming devices is routed out through the home peer. Limited by home upload speed; gives no anonymity |
 | MTA-STS / TLS-RPT | Enforced TLS for inbound mail | DNS records + policy file served by Stalwart |
-| Forgejo Actions runner | CI | On a separate host, not the 4 GB server |
+| External CI runner | CI | Separate host (not `yozakura`) |
 | IPv6 dual-stack | IPv6 reachability | Revisit D6 |
 
 ---
@@ -776,16 +759,17 @@ All core D-list decisions settled 2026-12-10 (`ADR-0001` to `ADR-0014`). Post-D-
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| Single host failure | Medium | High | Auto-recover alarm, restic, data volume retention, quarterly restore drill |
-| Compromised host destroys data | Low | Very high | Versioned buckets, deny version purge, offline restic password, EBS snapshots |
-| Bad auto-update breaks a service | Medium | Medium | Stream pinning, auto-update rollback, `OnFailure` alerts |
+| Single host failure | Medium | High | Auto-recover alarm, `rustic`/`restic`, data volume retention, Route 53 health checks, quarterly restore drill |
+| Compromised host destroys data | Low | Very high | Versioned buckets, deny version purge, zero EC2 access to drive/archive, Object Lock on archive, offline escrow |
+| Bad update breaks a service | Medium | Medium | `system.autoUpgrade` off, weekly `flake.lock` PRs, 10-generation SSM rollback, `OnFailure` alerts |
 | Mail deliverability issues | Medium | Medium | SES + DKIM/SPF/DMARC alignment, warm-up at `p=none`, bounce monitoring |
-| Memory exhaustion (OOM) | Medium | Medium | Per-container caps, swap, alarm; `t4g.large` upgrade path |
-| Egress overrun (VPN streaming, photo sharing) | Medium | Low–Medium | Per-app VPN exclusions, usage budget alerts |
+| Memory exhaustion (OOM) | Low | Medium | ~1.3 GB total caps across 9 native services, 2 GB swap, 7-day sizing gate (`t4g.small` option vs `t4g.medium`) |
+| Egress overrun (VPN streaming, direct S3 video) | Medium | Low–Medium | Per-app VPN exclusions, `UsageTypeGroup` egress budget alerts |
 | Lockout (VPN broken, SSH VPN-only) | Low | High | SSM Session Manager break-glass; spare WireGuard peer stored offline |
-| Secrets repo history rewritten or wiped by a compromised device | Low | High | Per-device keys, branch protection against force-push, device clones as replicas, restic |
-| Upstream project stalls (CalyxOS, Herald, small apps) | Medium | Low | Swappable clients; standard protocols (IMAP/JMAP/DAV/WebDAV) |
-| Secret sprawl | Medium | Medium | SSM as the single source, rendered files `0600`, rotation runbook |
+| Secrets/vault history rewritten or wiped by compromised device | Low | High | Per-device `soft-serve` users, CI-tested `pre-receive` hook, device clones as replicas, `rustic` |
+| Lost client encryption keys (`rclone crypt`, Atuin, secrets) | Low | Very high | Offline physical/hardware escrow + secret manager (`docs/runbooks/crypt-key-escrow.md`) |
+| Upstream project stalls | Medium | Low | Swappable clients; standard protocols (IMAP/JMAP/CalDAV/CardDAV/Git/Miniflux/Fever/GReader) |
+| Secret sprawl | Medium | Medium | SSM single source, tmpfs `/run/secrets` (`0400`), zero secrets in `/nix/store`, rotation runbook |
 | AWS IP reputation on VPN egress | High | Low | Expected; per-app exclusions; not used for anonymity |
 
 ---
@@ -794,11 +778,12 @@ All core D-list decisions settled 2026-12-10 (`ADR-0001` to `ADR-0014`). Post-D-
 
 | Term | Meaning |
 |---|---|
-| **Quadlet** | systemd generator that turns `.container`/`.network` files into Podman services |
+| **NixOS flake** | Reproducible, lockfile-pinned declarative system configuration (`flake.nix` / `flake.lock`) |
+| **Selfhost-Switch** | Custom SSM Run Command document that realizes signed closures from S3 and activates NixOS generations |
 | **IMDSv2** | Token-based EC2 instance metadata service; source of instance-profile credentials |
-| **Split-horizon DNS** | Giving different answers to the same name depending on who asks (VPN vs internet) |
-| **museum** | Ente's API server |
+| **Split-horizon DNS** | Giving different answers to the same name depending on who asks (Blocky on VPN vs public Route 53) |
+| **museum** | Ente's API server (deployed API-only over VPN) |
 | **UnifiedPush** | Open push-notification standard; ntfy acts as the distributor on the phone |
-| **JMAP** | Modern JSON mail/calendar/contacts protocol, served by Stalwart |
+| **JMAP / VTODO** | Modern JSON mail protocol and CalDAV task specification, both served by Stalwart |
 | **Easy DKIM** | SES-managed DKIM keys, published as three CNAMEs |
 | **RPO / RTO** | Recovery point objective (data loss window) / recovery time objective (downtime) |

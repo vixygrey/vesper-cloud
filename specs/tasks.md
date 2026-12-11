@@ -1,9 +1,9 @@
 # Implementation Task Plan
 
 - **Project:** `vixygrey-server`
-- **Status:** Specifications & ADRs Complete through `ADR-0020` (NixOS Host + AWS CDK); Ready for NixOS Foundation & CDK Alignment
+- **Status:** Specifications & ADRs Complete through `ADR-0021` (NixOS Host + VPN-Only Services + Dracula-Sakura `yozakura` Theme); Ready for NixOS Foundation & CDK Alignment
 - **Precedence:** Tracks execution order; implementation details follow [`specs/design.md`](./design.md) and acceptance criteria follow [`specs/requirements.md`](./requirements.md)
-- **Host Platform:** **NixOS** (`nixos-26.11` flake) built in CI + signed S3 cache + `Selfhost-Switch` pull deploy; **AWS CDK (TypeScript)** owns all AWS resources
+- **Host Platform:** **NixOS** (`nixos-26.11` flake, hostname **`yozakura`**, 100% native systemd-sandboxed services, zero OCI containers) built in CI + signed S3 cache + `Selfhost-Switch` pull deploy; **AWS CDK (TypeScript)** owns all AWS resources
 
 ---
 
@@ -11,35 +11,31 @@
 
 ```mermaid
 flowchart LR
-    P0["Phase 0: Architecture, ADRs (0001-0020) & Specs (Done)"] --> P05["Phase 0.5: NixOS Flake, CI Cache/AMI, OIDC & Selfhost-Switch"]
-    P05 --> P1["Phase 1: CDK Alignment (ADR-0019/0020) + Core NixOS Plane (WG, nftables, Blocky, Caddy, Git, ntfy, backup.nix)"]
-    P1 --> P2["Phase 2: Stalwart 1.x Mail/DAV, SES Relay & Mail DNS"]
-    P2 --> P3["Phase 3: Direct S3 Drive/Archive (rclone crypt), Reader & Bookmarks"]
-    P3 --> P4["Phase 4: Ente Photos (Postgres + Ente) on S3"]
-    P4 --> P5["Phase 5: Health Timers, Client Docs, Runbooks, Verify & Go-Live Drills"]
+    P0["Phase 0: Architecture, ADRs (0001-0021) & Specs (Done)"] --> P05["Phase 0.5: NixOS Flake, Theme Input, CI Cache/AMI, OIDC & Selfhost-Switch"]
+    P05 --> P35["Phase 3.5: CDK Alignment (ADR-0019/0021) + Native Services (yozakura, soft-serve, Caddy DNS-01, Stalwart VTODO, Miniflux, Atuin, rclone crypt)"]
+    P35 --> P4["Phase 4: Ente API-Only (photos-api.) on Shared PostgreSQL + S3"]
+    P4 --> P5["Phase 5: Health Timers, Client Docs, Runbooks, Verify, Go-Live Drills & 7-Day Sizing Check"]
 ```
 
 | Phase | Milestone | Key Deliverables |
 |---|---|---|
-| **Phase 0** | Architecture, ADRs & Specs *(Completed)* | `OVERVIEW.md`, `specs/adr/0001-*.md` to `0020-*.md`, `specs/requirements.md`, `specs/design.md`, `AGENTS.md` |
-| **Phase 0.5** | Repository Guardrails & NixOS Flake Foundation *(ADR-0020)* | Existing CI/pre-commit/Renovate guardrails *(done)* + `flake.nix` (`nixos-26.11`), `nixfmt`/`statix`/`deadnix`/`nix flake check`, `.github/workflows/{nix,ami,flake-update}.yml`, CDK `NixCacheConstruct` & `DeployConstruct` (OIDC + `Selfhost-Switch` + AMI build role), bootable base AMI, and SSM rollback test |
-| **Phase 1** | CDK Alignment & Core NixOS Plane | CDK `ADR-0019` buckets (`-drive`, `-drive-replica`, Object-Lock `-archive`) & Identity Center (`DriveSync`, `ArchiveWrite`, `BedrockInvoke`); remove legacy `host/` bash bootstrap & Quadlets; NixOS `users.nix`, `hardware-ec2.nix`, `secrets.nix`, `firewall.nix`, `wireguard.nix`, `openssh`, `blocky`, `caddy`, Git hosting, `ntfy-sh`, and `backup.nix` (`rustic` + `restic`) |
-| **Phase 2** | Mail, Calendar & Contacts | `nix/hosts/server/services/stalwart.nix` (1.x overlay in `nix/pkgs/` if needed), Route 53 DNS-01 ACME, S3 `mail-blobs`, SES `:587` relay, Auto-ban, online RocksDB backup, mail DNS (`MX`, `SPF`, `DMARC`, `SRV`, SES Easy DKIM) |
-| **Phase 3** | Direct-to-S3 `rclone crypt`, Reader & Bookmarks | `clients/` `rclone crypt` configs (`drive-crypt`, `archive-crypt`), desktop `bisync` timer + ntfy alert, Termux on-demand guide; NixOS RSS module (`freshrss` / pending `miniflux`) and Bookmarks (`linkding` / pending keep or drop) |
-| **Phase 4** | End-to-End Encrypted Photos (Ente) | NixOS `services.postgresql` (pinned major 16) + `services.ente` (or loopback `oci-containers`; web pending), ADR-0003 IMDSv2 outcome, `us-east-2` photo replication verification |
-| **Phase 5** | Health Timers, Runbooks, Verify & Go-Live Drills | NixOS `disk-check`/`cert-check` timers, `clients/`, complete runbooks (`deploy`, `rollback`, `kernel-reboot`, `replace-instance`, `cache-gc`, `crypt-key-escrow`, `archive-restore`, `lost-device`, `restore`, `ses-production`, `upgrade-major`, `rotate-secrets`), `scripts/verify.sh` (incl. `systemd-analyze security <= 4.0`), and mandatory go-live restore + bisync + Deep Archive drills (`T5.6`) |
+| **Phase 0** | Architecture, ADRs & Specs *(Completed)* | `OVERVIEW.md`, `specs/adr/0001-*.md` to `0021-*.md`, `specs/requirements.md`, `specs/design.md`, `AGENTS.md`, `README.md` |
+| **Phase 0.5** | Guardrails *(Done)* & NixOS Flake Foundation *(ADR-0020, ADR-0021)* | `flake.nix` (`nixos-26.11` + `vixygrey-linux-setup` palette input), `yozakura` host/theme/Home Manager skeleton, `nixfmt`/`statix`/`deadnix`/`nix flake check`, `.github/workflows/{nix,ami,flake-update}.yml`, CDK `NixCacheConstruct` & `DeployConstruct` (OIDC + `Selfhost-Switch` + AMI build role), bootable custom AMI, and SSM rollback test |
+| **Phase 3.5** | CDK Alignment, `rclone crypt`, `yozakura` Binary & Native Services Cutover | 6-port SG (no public 22/80), public-only Route 53 A records (`mail`, `ntfy`), Route 53 health checks, `yozakura-*` alarms, `-drive`/`-drive-replica`/Object-Lock `-archive`, Identity Center `DriveSync`/`ArchiveWrite`, `rclone crypt` client templates, `yozakura` Rust crate (`secrets`, `digest`, `motd`), native `blocky`, `caddy` (wildcard `*.<domain>` DNS-01 + Dracula-Sakura error pages), `soft-serve` (SSH `:22` + HTTPS Git + CI-tested `pre-receive` hooks), `ntfy` (`alerts`/`digest`/`agents`), `stalwart` 1.x + CalDAV VTODO tasks, shared `postgresql_16`, `miniflux` (+ Dracula-Sakura CSS API sync), `atuin`, `backup.nix` (`rustic`/`restic`), and removal of superseded Ubuntu `host/` Quadlets |
+| **Phase 4** | Ente Photos API-Only (VPN-Only) | Native `services.ente` (`museum` API at `photos-api.`) on shared `postgresql_16` + S3, `ADR-0003` IMDSv2 outcome, Electron desktop CORS verification (`ADR-0021` `## Outcome`), `us-east-2` photo replication check |
+| **Phase 5** | Health Timers, Client Docs, Runbooks, Verify, Go-Live Drills & Sizing | NixOS `disk-check`/`cert-check`/`yozakura-digest` timers, `clients/` protocol docs, complete runbooks (incl. `rollback`, `kernel-reboot`, `cache-gc`, `crypt-key-escrow` w/ Atuin key, `archive-restore`, `git-migration` off GitHub, `lost-device`), `scripts/verify.sh` (6-port `nmap`, `systemd-analyze security <= 4.0`), mandatory restore/`bisync`/Deep Archive drills (`T5.6`), and 7-day memory sizing check for `t4g.small` option (`T5.7`) |
 ---
 
 ## Phase 0: Architecture Decisions and Specifications (Completed)
 
 - [x] **T0.1:** Settle architectural decisions D1 through D14 (`OVERVIEW.md §18`).
-- [x] **T0.2:** Author Architecture Decision Records ADR-0001 through ADR-0020 (`specs/adr/`).
+- [x] **T0.2:** Author Architecture Decision Records ADR-0001 through ADR-0021 (`specs/adr/`).
 - [x] **T0.3:** Author and review-remediate System Requirements Specification (`specs/requirements.md`).
 - [x] **T0.4:** Author and review-remediate System Design Specification (`specs/design.md`).
 
 ---
 
-## Phase 0.5: CI, Pre-Commit Security Hooks, and Renovate (Completed)
+## Phase 0.5: Repository Guardrails & NixOS Flake Foundation (`ADR-0020`, `ADR-0021`)
 
 - [x] **T0.5.1: Add GitHub Actions CI Workflow and Privacy Scanner** *(merged in `#3`)*
   - **Files:** `.github/workflows/ci.yml`, `scripts/check-privacy.sh`
@@ -58,24 +54,23 @@ flowchart LR
     - Create `renovate.json` with a custom `regex` manager matching Podman Quadlet `Image=...` lines in `host/quadlets/*.container`, plus `npm` (`cdk/package.json`) and `github-actions`, enforcing `pinDigests: true` and conventional commit titles (`chore(deps): ...`).
   - **Verification:** Run `.githooks/pre-commit` against staged files and validate `renovate.json` JSON syntax.
 
-- [ ] **T0.5.3: Scaffold NixOS Flake (`flake.nix`, `nix/`), Formatters/Linters, and Nix CI (`ADR-0020`)**
-  - **Files:** `flake.nix`, `flake.lock`, `nix/hosts/server/{default,hardware-ec2,users,firewall,wireguard,secrets}.nix`, `nix/lib/hardening.nix`, `.github/workflows/nix.yml`, `.github/workflows/flake-update.yml`
-  - **Traces:** `FR-HOST-001`, `FR-HOST-002`, `NFR-SEC-005`, `NFR-SEC-007`, `NFR-SEC-008`; SDS §3.1, §3.3; ADR-0020
+- [ ] **T0.5.3: Scaffold NixOS Flake (`yozakura`), Dracula-Sakura Palette Input, Home Manager Admin Shell, and Nix CI (`ADR-0020`, `ADR-0021`)** (`#55`)
+  - **Files:** `flake.nix`, `flake.lock`, `nix/hosts/server/{default,hardware-ec2,users,firewall,wireguard,secrets,theme}.nix`, `nix/lib/{hardening,hostnames}.nix`, `.github/workflows/nix.yml`, `.github/workflows/flake-update.yml`
+  - **Traces:** `FR-HOST-001`, `FR-HOST-002`, `FR-NET-002`, `FR-THEME-001`, `NFR-SEC-005`, `NFR-SEC-007`, `NFR-SEC-008`; SDS §3.1-§3.3, §4.10; ADR-0020, ADR-0021
   - **Work:**
-    - Pin `nixpkgs` to `nixos-26.11` in `flake.lock`; configure `virtualisation.amazon-init.enable = false`, `system.autoUpgrade.enable = false`, `boot.loader.*.configurationLimit = 10`, weekly `nix.gc` (30d), store optimisation, `/srv` by-label mount, 2 GiB swapfile, `chrony` (`169.254.169.123`), `journald` 14d/256M cap, and `users.nix` static UIDs/GIDs.
-    - Implement `selfhost-secrets.service` (SSM `/vixygrey-server/*` -> tmpfs `/run/secrets` `0400`) and shared systemd sandboxing preset (`ProtectSystem=strict`, `PrivateTmp`, `NoNewPrivileges`, exposure `<= 4.0`).
-    - Add `.github/workflows/nix.yml` running `nix fmt -- --check`, `statix check`, `deadnix`, `nix flake check`, ARM64 `toplevel` build, signing into `${bucketPrefix}-nix-cache`, SSM `/vixygrey-server/deploy/system-path` update, and `Selfhost-Switch` trigger on `main`; add weekly `flake-update.yml`.
-  - **Verification:** All Nix linters and `nix flake check` pass in CI; zero secrets appear in evaluated store derivations.
+    - Pin `nixpkgs` (`nixos-26.11`) and `linux-setup` (`github:vixygrey/vixygrey-linux-setup`, `flake = false`) in `flake.lock`; set `networking.hostName = "yozakura"`, `virtualisation.amazon-init.enable = false`, `system.autoUpgrade.enable = false`, `boot.loader.*.configurationLimit = 10`, weekly `nix.gc` (30d), store optimisation, `/srv` by-label mount, 2 GiB swapfile, `chrony` (`169.254.169.123`), `journald` 14d/256M cap, `services.openssh` strictly on `10.8.0.1:2222`, declarative 6-port `networking.nftables` (no public TCP 22 or 80), and `users.nix` static UIDs/GIDs + Home Manager Dracula-Sakura Starship/`btop`/`bat`.
+    - Implement `theme.nix` reading `theme/palette.json` (zero hard-coded hex colors), `selfhost-secrets.service` (SSM `/vixygrey-server/*` -> tmpfs `/run/secrets` `0400`), and `nix/lib/hardening.nix` (`<= 4.0` exposure).
+    - Add `.github/workflows/nix.yml` (`nix fmt -- --check`, `statix check`, `deadnix`, `nix flake check`, ARM64 `toplevel` build, signing into `${bucketPrefix}-nix-cache`, SSM `/vixygrey-server/deploy/system-path` update, and `Selfhost-Switch` on `main`) and weekly `flake-update.yml`.
+  - **Verification:** All Nix linters and `nix flake check` pass in CI; zero hard-coded hex colors in `nix/`; zero secrets appear in evaluated store derivations.
 
-- [ ] **T0.5.4: Implement CDK `NixCacheConstruct`, `DeployConstruct`, Custom AMI Workflow, and Rollback Verification (`ADR-0020`)**
+- [ ] **T0.5.4: Implement CDK `NixCacheConstruct`, `DeployConstruct`, Custom AMI Workflow, and Rollback Verification (`ADR-0020`)** (`#56`)
   - **Files:** `cdk/lib/constructs/{nix-cache,deploy,compute}.ts`, `cdk/lib/props.ts`, `cdk/config.example.json`, `cdk/lib/selfhost-stack.ts`, `cdk/test/*.test.ts`, `.github/workflows/ami.yml`
   - **Traces:** `FR-INFRA-004`, `FR-HOST-001`, `FR-HOST-002`, `FR-HOST-003`, `NFR-SEC-002`; SDS §2.6, §2.7, §2.12; ADR-0020
   - **Work:**
-    - Replace `ConfigBundleConstruct` + Ubuntu SSM AMI + UserData loader with `NixCacheConstruct` (`${bucketPrefix}-nix-cache`, 90d lifecycle), `DeployConstruct` (branch-locked GitHub OIDC deploy role, `Selfhost-Switch` SSM document with kernel-diff `05:30 UTC` reboot logic, manual AMI build OIDC role + `vmimport` role), custom `amiId` in config (`ami-0123456789abcdef0`), 30 GB encrypted root volume, and `selfhost=server` instance tag.
+    - Replace `ConfigBundleConstruct` + Ubuntu SSM AMI + UserData loader with `NixCacheConstruct` (`${bucketPrefix}-nix-cache`, 90d lifecycle), `DeployConstruct` (branch-locked GitHub OIDC deploy role, `Selfhost-Switch` SSM document with kernel-diff `05:30 UTC` reboot logic, manual AMI build OIDC role + `vmimport` role), custom `amiId` in config (`ami-0123456789abcdef0`), 30 GB encrypted root volume, and `Name=yozakura` + `selfhost=server` instance tags.
     - Implement manual-dispatch `.github/workflows/ami.yml` building the flake ARM64 `amazon-image`, importing snapshot, and registering private AMI.
-    - Boot an empty-but-working NixOS host from the custom AMI, trigger a `Selfhost-Switch` pull deploy, and verify SSM rollback to generation `N-1`.
+    - Boot an empty-but-working `yozakura` NixOS host from the custom AMI, trigger a `Selfhost-Switch` pull deploy, and verify SSM rollback to generation `N-1`.
   - **Verification:** CDK Jest tests pass; fresh custom AMI boots with SSM online, `Selfhost-Switch` succeeds, and rollback restores generation `N-1`.
-
 ---
 
 ## Phase 1: CDK Core, Public A Records, Host Bootstrap, VPN, Blocky, Caddy, Forgejo, ntfy, and Phase-1 Backup
@@ -251,27 +246,28 @@ flowchart LR
 
 ---
 
-## Phase 3: Reader and Bookmarks *(Completed; SFTPGo and Syncthing Superseded by ADR-0019)*
+## Phase 3: Legacy Reader/Bookmarks *(Completed on Ubuntu; Superseded by ADR-0019, ADR-0020, ADR-0021)*
 
-- [x] **T3.1: Implement SFTPGo Quadlet and S3 Instance-Profile Configuration** (`#16`, *superseded and removed in `T3.5.1` per `ADR-0019`*)
-- [x] **T3.2: Implement FreshRSS, Linkding, and Syncthing 2.x Quadlets** (`#17`, *FreshRSS and Linkding retained; Syncthing removed in `T3.5.1` per `ADR-0019`*)
+- [x] **T3.1: Implement SFTPGo Quadlet and S3 Instance-Profile Configuration** (`#16`, *superseded and removed per `ADR-0019`*)
+- [x] **T3.2: Implement FreshRSS, Linkding, and Syncthing 2.x Quadlets** (`#17`, *Syncthing removed per `ADR-0019`; FreshRSS replaced by Miniflux and Linkding dropped per `ADR-0021`*)
 
 ---
 
-## Phase 3.5: Zero-Knowledge `rclone crypt` File Storage & Cold Archive Cutover (`ADR-0019`)
+## Phase 3.5: CDK Alignment, `rclone crypt`, `yozakura` Binary, and Native NixOS Services Cutover (`ADR-0019`, `ADR-0020`, `ADR-0021`)
 
-- [ ] **T3.5.1: Remove SFTPGo/Syncthing/`files.` and Provision Drive, Drive Replica, and Object-Lock Archive Buckets**
-  - **Files:** `cdk/lib/props.ts`, `cdk/config.example.json`, `cdk/lib/replica-stack.ts`, `cdk/lib/constructs/{storage,compute,secrets,dns-mail}.ts`, `cdk/test/*.test.ts`, plus removal of superseded Ubuntu `host/` and `agent/` artifacts once NixOS modules replace them
-  - **Traces:** `FR-STORAGE-001`, `FR-STORAGE-003`, `FR-STORAGE-004`, `FR-STORAGE-005`, `FR-NET-002`, `FR-NET-003`, `FR-NET-004`, `NFR-SEC-002`, `NFR-RES-001`, `NFR-BKP-001`; SDS §2.4, §2.7, §4.1, §4.3, §5.1; ADR-0012, ADR-0019, ADR-0020
+- [ ] **T3.5.1: Align CDK Stacks for 6-Port Public Edge, Public-Only DNS, Route 53 Health Checks, Drive/Archive Buckets, and Digest IAM (`ADR-0019`, `ADR-0021`)** (`#57`)
+  - **Files:** `cdk/lib/props.ts`, `cdk/config.example.json`, `cdk/lib/replica-stack.ts`, `cdk/lib/constructs/{networking,storage,compute,secrets,dns-mail,monitoring}.ts`, `cdk/test/*.test.ts`
+  - **Traces:** `FR-INFRA-003`, `FR-STORAGE-001..005`, `FR-NET-003`, `FR-OPS-001`, `FR-OPS-002`, `NFR-SEC-002`, `NFR-OPS-002`; SDS §2.1, §2.3, §2.4, §2.7-§2.9; ADR-0012, ADR-0019, ADR-0021
   - **Work:**
-    - Remove `files` from `serviceHostnames` (9 hostnames), remove SFTPGo and Syncthing configs/secrets/dumps, and retire legacy Ubuntu Quadlet/bootstrap files once superseded by NixOS modules.
-    - Update `VixygreyServerReplicaStack` (`us-east-2`) to add `${bucketPrefix}-drive-replica` alongside `${bucketPrefix}-ente-photos-replica` (versioned, SSE-S3, `BLOCK_ALL`, `RETAIN`, 90d noncurrent expiry).
-    - Replace `${bucketPrefix}-cloud-drive` in `StorageConstruct` with `${bucketPrefix}-drive` (day-0 `INTELLIGENT_TIERING`, 30d noncurrent expiry, 7d multipart abort, no CORS, CRR to `${bucketPrefix}-drive-replica` as `INTELLIGENT_TIERING` with delete-marker replication off) and add `${bucketPrefix}-archive` (S3 Object Lock enabled at creation with 365-day `GOVERNANCE` default retention, 366d noncurrent expiry, 7d multipart abort, no CRR).
-    - Remove drive bucket completely from `EC2-VixygreyServer-Role` (allow, list, and deny statements scoped strictly to `ente-photos`, `mail-blobs`, `ec2-backups`, plus read-only `${bucketPrefix}-nix-cache`).
-  - **Verification:** CDK Jest tests assert Object Lock `GOVERNANCE` 365d on `-archive`, day-0 `INTELLIGENT_TIERING` + CRR on `-drive`, zero EC2 role references to `-drive`/`-drive-replica`/`-archive`, and all CI jobs pass.
+    - Reduce Security Group in `NetworkingConstruct` to 6 public rules (TCP `25, 443, 465, 587, 993`, UDP `51820`; remove TCP `22` and TCP `80`).
+    - Update `serviceHostnames` to tagged `{ name, exposure: 'public' | 'vpn' }`; limit Route 53 public A records strictly to `public` (`mail`, `ntfy`, optional HTTPS `autoconfig`) and remove `git`, `rss`, `photos-api`, `atuin`, `files`, `photos`, `albums`, `links`.
+    - Update `VixygreyServerReplicaStack` (`us-east-2`) with `${bucketPrefix}-drive-replica` alongside `${bucketPrefix}-ente-photos-replica`; update `StorageConstruct` with `${bucketPrefix}-drive` (day-0 `INTELLIGENT_TIERING`, CRR to `us-east-2` as `INTELLIGENT_TIERING`, delete-marker replication off, zero CORS), `${bucketPrefix}-archive` (S3 Object Lock `GOVERNANCE` 365d at creation, `DEEP_ARCHIVE`), and remove web CORS (`photos.`, `albums.`) from `${bucketPrefix}-ente-photos`.
+    - Update `EC2-VixygreyServer-Role`: zero access to `-drive`, `-drive-replica`, `-archive`, `-ente-photos-replica`; add read-only digest grants (`ce:GetCostAndUsage`, `ce:GetCostForecast`, `cloudwatch:GetMetricData`, `cloudwatch:DescribeAlarms`).
+    - Prefix CloudWatch alarms with `yozakura-*` and add the 3 Route 53 public endpoint health checks + SNS alarms (`mail.` HTTPS `/.well-known/jmap`, `mail.:25` TCP, `ntfy.` HTTPS `/v1/health`).
+  - **Verification:** `cd cdk && npm test && npx cdk synth -c configFile=config.example.json` passes with assertions for 6 SG rules, public-only A records, Object Lock, CRR, zero EC2 drive/archive access, digest IAM, and all 3 Route 53 health checks.
 
-- [ ] **T3.5.2: Provision IAM Identity Center `DriveSync` and `ArchiveWrite` Permission Sets (and Optional `phone-drive` Fallback)**
-  - **Files:** `cdk/lib/constructs/sso-device-access.ts`, `cdk/lib/constructs/secrets.ts`, `cdk/lib/props.ts`, `cdk/test/secrets-bundle-dns.test.ts`, `cdk/test/selfhost-stack.test.ts`, `clients/desktop/drive-sync-permission-set.json`, `clients/desktop/archive-write-permission-set.json`
+- [ ] **T3.5.2: Provision IAM Identity Center `DriveSync` and `ArchiveWrite` Permission Sets (and Optional `phone-drive` Fallback)** (`#58`)
+  - **Files:** `cdk/lib/constructs/sso-device-access.ts`, `cdk/lib/constructs/secrets.ts`, `cdk/lib/props.ts`, `cdk/test/*.test.ts`, `clients/desktop/{drive-sync,archive-write}-permission-set.json`
   - **Traces:** `NFR-SEC-006`; SDS §2.5, §2.11, §5.4; ADR-0004, ADR-0019
   - **Work:**
     - Synthesize `DriveSync` and `ArchiveWrite` `sso.CfnPermissionSet` resources alongside `BedrockInvoke` when `ssoInstanceArn` is set, enforcing explicit denies on version purge/bucket mutation (`DriveSync`) and all deletes/Object Lock retention bypasses (`ArchiveWrite`), with zero replica access.
@@ -279,93 +275,121 @@ flowchart LR
     - Add optional `createPhoneDriveIamUser` flag (`default: false`) provisioning `vixygrey-server-phone-drive` scoped strictly to `DriveSync` as the documented mobile fallback exception.
   - **Verification:** CDK Jest assertions verify exact Allow/Deny statements on `DriveSync`, `ArchiveWrite`, and optional `phone-drive`, and zero access to replica buckets.
 
-- [ ] **T3.5.3: Author `rclone crypt` Client Templates, Desktop `bisync` Timer, and Key Escrow / Archive Restore Runbooks**
-  - **Files:** `clients/desktop/rclone.conf.example`, `clients/desktop/rclone-bisync.service.example`, `clients/desktop/rclone-bisync.timer.example`, `clients/mobile/termux-rclone.md`, `docs/runbooks/crypt-key-escrow.md`, `docs/runbooks/rclone-sync.md`, `docs/runbooks/archive-restore.md`
-  - **Traces:** `FR-CLIENT-001`, `NFR-SEC-006`; SDS §4.9; ADR-0013, ADR-0019
+- [ ] **T3.5.3: Author `rclone crypt` Client Templates, Desktop `bisync` Timer, and Escrow / Archive Restore Runbooks** (`#59`)
+  - **Files:** `clients/desktop/rclone.conf.example`, `clients/desktop/rclone-bisync.{service,timer}.example`, `clients/mobile/termux-rclone.md`, `docs/runbooks/{crypt-key-escrow,rclone-sync,archive-restore}.md`
+  - **Traces:** `FR-CLIENT-001`, `NFR-SEC-006`; SDS §4.11; ADR-0013, ADR-0019, ADR-0021
   - **Work:**
     - Document separate `drive-crypt` and `archive-crypt` `rclone` configs using `env_auth = true` + SSO profiles (`rclone v1.76.1`, with `aws configure export-credentials` fallback).
-    - Provide desktop 10-minute `bisync` timer/service templates (`--check-access`, `--max-delete 10`, `--resilient`, `--recover`, `--conflict-resolve none`, failure notification to ntfy `/alerts` via device-scoped token), media `rclone mount --vfs-cache-mode full`, and Termux on-demand phone guide.
-    - Author runbooks for crypt key escrow & recovery (secret manager + offline copy, never SSM), initial `--resync`, Deep Archive upload & `rclone backend restore`, and lost-device Identity Center / `phone-drive` revocation.
+    - Provide desktop 10-minute `bisync` timer/service templates (`--check-access`, `--max-delete 10`, `--resilient`, `--recover`, `--conflict-resolve none`, failure alert to ntfy `/alerts` via device-scoped token), media `rclone mount --vfs-cache-mode full`, and Termux on-demand phone guide.
+    - Author runbooks for crypt + **Atuin** + `rustic`/`restic` offline key escrow (`crypt-key-escrow.md`), initial `--resync` (`rclone-sync.md`), and Deep Archive upload & `rclone backend restore` (`archive-restore.md`).
   - **Verification:** `scripts/check-privacy.sh` and markdown link check green; manual dry-run validation of example configs.
 
-- [ ] **T3.5.4: Implement Native NixOS Service Modules for Core Plane, Mail, Reader, Bookmarks, and Backups (`ADR-0020`)**
-  - **Files:** `nix/hosts/server/services/{blocky,caddy,git,ntfy,stalwart,rss,bookmarks}.nix`, `nix/hosts/server/backup.nix`, `nix/pkgs/**`
-  - **Traces:** `FR-NET-002`, `FR-NET-003`, `FR-NET-004`, `FR-SVC-001`, `FR-SVC-002`, `FR-SVC-005`, `FR-SVC-006`, `NFR-SEC-003`, `NFR-SEC-007`, `NFR-BKP-001`; SDS §3.2, §4, §5.1; ADR-0018, ADR-0020
+- [ ] **T3.5.4: Refactor Rust Host Crate (`agent/`) to `yozakura` (`secrets`, `digest`, `motd`) and Package in Nix (`ADR-0021`)** (`#60`)
+  - **Files:** `agent/Cargo.toml`, `agent/Cargo.lock`, `agent/src/**`, `nix/pkgs/yozakura.nix`, `nix/hosts/server/digest.nix`, `.github/workflows/ci.yml`
+  - **Traces:** `FR-OPS-001`, `FR-THEME-001`, `NFR-SEC-005`, `NFR-SEC-008`; SDS §3.3, §3.4, §5.2; ADR-0018, ADR-0020, ADR-0021
   - **Work:**
-    - Express Blocky, Caddy, Git hosting (Forgejo / pending Soft-Serve), ntfy, Stalwart 1.x (with `nix/pkgs/` overlay if `nixos-26.11` lags), RSS (FreshRSS / pending Miniflux), Bookmarks (Linkding / pending keep or drop), and `backup.nix` (`rustic` + weekly `restic check`) as native NixOS modules with systemd sandboxing (`<= 4.0`) and `/run/secrets` integration.
-  - **Verification:** `nix flake check` passes; `systemd-analyze security` reports `<= 4.0` per unit; all Phase 1-3 acceptance checks pass on NixOS host.
+    - Evolve `agent/` into **`yozakura`** (static `aarch64-unknown-linux-musl`, rustls-only, redacting `Debug` secret types) with three subcommands: `yozakura secrets` (SSM -> tmpfs `/run/secrets` `0400` owned by pinned UIDs), `yozakura digest` (weekly Sunday evening UTC Markdown summary to loopback ntfy `digest` topic covering backups, disk/nix-store, wildcard+Stalwart certs, CloudWatch alarms, Cost Explorer MTD/forecast highlighting AWS Marketplace/Bedrock, S3 `BucketSizeBytes`, NixOS generation/flake rev, and pending `flake.lock` PR), and `yozakura motd` (plain-ANSI Dracula-Sakura SSH login banner).
+    - Wire `yozakura` into `selfhost-secrets.service`, `yozakura-digest.timer`, and SSH interactive login (`10.8.0.1:2222`).
+  - **Verification:** `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo deny check`, `cargo audit`, and `nix build .#yozakura` pass with zero OpenSSL deps.
+
+- [ ] **T3.5.5: Implement Native NixOS Core Plane (`blocky`, `caddy` Wildcard DNS-01, `soft-serve` + Hooks, `ntfy` + `agents`, `stalwart` 1.x + VTODO, `backup.nix`) and Retire Legacy `host/` (`ADR-0020`, `ADR-0021`)** (`#61`)
+  - **Files:** `nix/hosts/server/services/{blocky,caddy,soft-serve,ntfy,stalwart}.nix`, `nix/hosts/server/backup.nix`, `nix/pkgs/stalwart.nix`, `scripts/seed-secrets.sh`, `scripts/gen-wireguard.sh`, removal of legacy `host/` Ubuntu files & `.github/workflows/ci.yml` Quadlet steps
+  - **Traces:** `FR-NET-003`, `FR-NET-004`, `FR-SVC-001`, `FR-SVC-002`, `FR-SVC-005`, `FR-THEME-001`, `NFR-SEC-003`, `NFR-SEC-007`, `NFR-BKP-001`; SDS §4.1-§4.6, §4.10, §5.1; ADR-0018, ADR-0020, ADR-0021
+  - **Work:**
+    - `blocky.nix`: split-horizon DNS from `nix/lib/hostnames.nix` (`public` + `vpn` -> `10.8.0.1`).
+    - `caddy.nix`: `:443/tcp` only (`httpPort = null`), wildcard `*.<domain>` via Route 53 DNS-01, public `mail.` + `ntfy.` routes, VPN-only `git.`, `rss.`, `photos-api.`, `atuin.`, Dracula-Sakura static HTML error pages (`403`/`404`/`502`/maintenance) generated from `palette.json`, CI `caddy validate`.
+    - `soft-serve.nix`: VPN-only SSH on `10.8.0.1:22`, HTTPS Git on `127.0.0.1:23232`, `git.enabled = false`, `anon_access = "no-access"`, per-device users, flake-managed `pre-receive` hook (rejecting non-FF and ref deletion on secrets/vault/`chezmoi`, tested in CI on a throwaway repo), optional allowlisted `post-receive` mirror, 🌸 welcome README.
+    - `ntfy.nix`: declarative `deny-all`, `*:up*:write-only`, `alerts` + `digest` (`server` token), `agents` (write-only desktop token, owner phone read, 🌸/❓/🦇 convention).
+    - `stalwart.nix`: pinned 1.x overlay in `nix/pkgs/`, Route 53 DNS-01, S3 `mail-blobs`, SES `:587`, Auto-ban, online RocksDB backup, internal `ente@` relay only, default CalDAV VTODO task list (verify VTODO and record in `ADR-0021` `## Outcome`).
+    - `backup.nix`: nightly `rustic` (`sqlite3 .backup` for `soft-serve`/`ntfy`, `pg_dumpall`, Stalwart checkpoint, `/srv/soft-serve` repos) + weekly `restic check`, `systemd-inhibit`, loopback ntfy alerts.
+    - Update `scripts/seed-secrets.sh` and `scripts/gen-wireguard.sh` for the `ADR-0021` SSM schema and `yozakura` peer comments, and remove superseded Ubuntu `host/` scripts/Quadlets once replaced.
+  - **Verification:** `nix flake check`, CI `soft-serve` `pre-receive` hook test, CI `caddy validate`, `systemd-analyze security <= 4.0`, and Phase 1-2 acceptance checks pass.
+
+- [ ] **T3.5.6: Implement Native NixOS Shared PostgreSQL (`postgresql_16`), Miniflux (`rss.`), and Atuin (`atuin.`) (`ADR-0020`, `ADR-0021`)** (`#62`)
+  - **Files:** `nix/hosts/server/services/{postgresql,miniflux,atuin}.nix`
+  - **Traces:** `FR-SVC-006`, `FR-SVC-009`, `FR-THEME-001`, `NFR-SEC-007`, `NFR-BKP-001`; SDS §4.7-§4.10; ADR-0020, ADR-0021
+  - **Work:**
+    - Configure `services.postgresql` (`pkgs.postgresql_16`, state in `/srv/postgresql`, local Unix socket `/run/postgresql` only) serving Ente, Miniflux, and Atuin.
+    - Configure `services.miniflux` (`127.0.0.1:8080`, VPN-only `rss.`, `adminCredentialsFile = "/run/secrets/miniflux-admin"`, native + Fever + Google Reader APIs) plus idempotent post-switch API sync applying the `palette.json`-generated Dracula-Sakura stylesheet.
+    - Configure `services.atuin` (`127.0.0.1:8888`, VPN-only `atuin.`, local PostgreSQL DB, `openRegistration = false` post-signup).
+  - **Verification:** `nix flake check` and `systemd-analyze security <= 4.0`; desktop Miniflux native API, mobile Fever/GReader API, Miniflux CSS idempotency, and Atuin VPN sync + closed registration verified.
 
 ---
 
-## Phase 4: Ente Photos (PostgreSQL + Ente) on S3
+## Phase 4: Ente Photos API-Only (`photos-api.`) on Shared PostgreSQL + S3
 
-- [ ] **T4.1: Implement Native NixOS PostgreSQL + Ente Module (or Loopback OCI) and ADR-0003 IMDS Test** (`#18`)
-  - **Files:** `nix/hosts/server/services/{postgresql,ente}.nix`, `specs/adr/0003-ente-s3-auth.md`
-  - **Traces:** `FR-SVC-004`, `FR-STORAGE-002`, `FR-STORAGE-003`, `NFR-SEC-003`, `NFR-SEC-007`; SDS §4.1, §4.8; ADR-0003, ADR-0012, ADR-0020
+- [ ] **T4.1: Implement Native NixOS Ente API-Only Module (`photos-api.`), ADR-0003 IMDS Test, and Desktop CORS Verification** (`#18`)
+  - **Files:** `nix/hosts/server/services/ente.nix`, `specs/adr/0003-ente-s3-auth.md`, `specs/adr/0021-services-vpn-only-and-theme.md`
+  - **Traces:** `FR-SVC-004`, `FR-STORAGE-002`, `FR-STORAGE-003`, `NFR-SEC-003`, `NFR-SEC-007`; SDS §4.1, §4.8; ADR-0003, ADR-0012, ADR-0020, ADR-0021
   - **Work:**
-    - Configure `services.postgresql` (pinned `pkgs.postgresql_16`, state in `/srv/postgresql`) and `services.ente` (`museum` + optional `web` pending owner decision; or loopback-only `virtualisation.oci-containers` bound to `127.0.0.1` if custom pinning needed), targeting `${bucketPrefix}-ente-photos` and local Stalwart `:587`.
-    - Execute ADR-0003 S3 instance-profile compatibility test and append a dated `## Outcome` addendum to `specs/adr/0003-ente-s3-auth.md`.
-  - **Verification (Phase 4 Gate):** Photo upload lands in `${bucketPrefix}-ente-photos` (`us-west-2`), replicates to `${bucketPrefix}-ente-photos-replica` (`us-east-2`), primary deletion does NOT replicate a delete marker, and public album opens (if web enabled).
+    - Configure native `services.ente` (`museum` API only; web apps dropped) bound to `127.0.0.1:8082` behind VPN-only `https://photos-api.<domain>`, sharing `postgresql_16`, targeting `${bucketPrefix}-ente-photos`, and sending OTP emails through local Stalwart `:587`.
+    - Execute `ADR-0003` S3 instance-profile compatibility test and append a dated `## Outcome` addendum to `specs/adr/0003-ente-s3-auth.md`.
+    - Test direct S3 uploads from Ente mobile and desktop Electron apps (`ente/ente#1853`), keeping one narrow CORS rule only if Electron requires it, and record the finding in `ADR-0021` `## Outcome`.
+  - **Verification (Phase 4 Gate):** Off-VPN `photos-api.` returns `404`; on-VPN mobile and desktop photo uploads land in `${bucketPrefix}-ente-photos` (`us-west-2`), replicate to `${bucketPrefix}-ente-photos-replica` (`us-east-2`), and primary deletion does NOT replicate a delete marker.
 
 ---
 
-## Phase 5: Health Timers, Client Docs, Runbooks, Verification, and Go-Live Drills
+## Phase 5: Health Timers, Client Docs, Runbooks, Verification, Go-Live Drills, and 7-Day Sizing Gate
 
-- [ ] **T5.1: Implement NixOS Disk Check, Cert Check, and Notification Systemd Units** (`#19`)
+- [ ] **T5.1: Implement NixOS Disk Check, Cert Check (Wildcard + Stalwart), and Failure Alert Systemd Units** (`#19`)
   - **Files:** `nix/hosts/server/monitoring.nix`
-  - **Traces:** `NFR-RES-001`, `NFR-OPS-001`, `NFR-OPS-002`, `NFR-SEC-007`; SDS §5.2; ADR-0020
+  - **Traces:** `FR-OPS-001`, `NFR-RES-001`, `NFR-OPS-001`, `NFR-OPS-002`, `NFR-SEC-007`; SDS §5.2; ADR-0020, ADR-0021
   - **Work:**
-    - Define declarative systemd units/timers for `disk-check` (> 75% `/` or `/srv`, alerting loopback ntfy and publishing `VixygreyServer/DiskUsagePercent`), `cert-check` (< 14 days on `:443` and `:993`), and `notify-ntfy@.service` reading `/run/secrets/ntfy-server-token`.
-  - **Verification:** `nix flake check` passes and manual trigger delivers an alert to ntfy `/alerts`.
+    - Define declarative systemd units/timers for `disk-check` (> 75% `/` or `/srv`, alerting loopback ntfy with 🦇 tag and publishing `VixygreyServer/DiskUsagePercent`), `cert-check` (< 14 days on wildcard `*.<domain>` and Stalwart `:993`), and `notify-ntfy@.service` reading `/run/secrets/ntfy-server-token`.
+  - **Verification:** `nix flake check` passes and manual trigger delivers an alert to loopback ntfy `/alerts`.
 
-- [ ] **T5.2: Author Desktop and Mobile Client Reference Configurations** (`#20`)
-  - **Files:** `clients/desktop/README.md`, `clients/desktop/ssh-secrets-config.example`, `clients/desktop/aws-sso-bedrock.ini.example`, `clients/desktop/bedrock-permission-set.json`, `clients/desktop/wg-split.conf.example`, `clients/desktop/wg-full.conf.example`, `clients/mobile/README.md`, `clients/mobile/termux-secrets-sync.md`
-  - **Traces:** `FR-INFRA-006`, `FR-NET-001`, `FR-SVC-001`, `FR-SVC-008`, `FR-CLIENT-001`; ADR-0001, ADR-0004, ADR-0011, ADR-0013, ADR-0019
+- [ ] **T5.2: Author Desktop and Mobile Client Reference Configurations (Protocol-Only per ADR-0011)** (`#20`)
+  - **Files:** `clients/desktop/README.md`, `clients/desktop/ssh-git-config.example`, `clients/desktop/aws-sso-bedrock.ini.example`, `clients/desktop/bedrock-permission-set.json`, `clients/desktop/wg-split.conf.example`, `clients/desktop/wg-full.conf.example`, `clients/desktop/ntfy-agents.md`, `clients/mobile/README.md`, `clients/mobile/termux-secrets-sync.md`
+  - **Traces:** `FR-INFRA-006`, `FR-NET-001`, `FR-SVC-001`, `FR-SVC-002`, `FR-SVC-005`, `FR-SVC-006`, `FR-SVC-008`, `FR-SVC-009`, `FR-CLIENT-001`; ADR-0001, ADR-0004, ADR-0011, ADR-0013, ADR-0019, ADR-0021
   - **Work:**
-    - Document desktop protocols/endpoints (no desktop app prescriptions per ADR-0011), per-device Git deploy key + `~/.ssh/config` `Host` alias pattern, `BedrockInvoke` / `DriveSync` / `ArchiveWrite` IAM Identity Center SSO profiles, and direct-to-S3 `rclone crypt` references.
-    - Document mobile setup checklist (WireGuard, ntfy UnifiedPush, Ente Photos, Termux + secrets CLI with dedicated deploy key + on-demand `rclone` drive access).
-  - **Verification:** Review against ADR-0011 and `scripts/check-privacy.sh`.
+    - Document desktop protocols and endpoints only (`ADR-0011`): WireGuard split/full (`yozakura`), JMAP/IMAP/SMTP, CalDAV (events + **VTODO tasks**), CardDAV, `soft-serve` VPN SSH (`10.8.0.1:22`, per-device user) for secrets/Obsidian vault/`chezmoi`, Miniflux native API, Atuin sync, `ntfy` `agents` topic harness convention (titles, priorities, 🌸/❓/🦇 tags, write-only desktop token), direct S3 `rclone crypt`, and Bedrock SSO.
+    - Document mobile setup checklist: WireGuard full tunnel, ntfy UnifiedPush + `alerts`/`digest`/`agents` subscriptions, Ente Photos (`photos-api.`), Obsidian mobile HTTPS Git (`https://git.<domain>` token auth), Miniflux Fever/Google Reader API, CalDAV tasks, and Termux (`secrets` CLI over VPN + on-demand `rclone crypt` drive).
+  - **Verification:** Review against `ADR-0011` and `scripts/check-privacy.sh`.
 
-- [ ] **T5.3: Author Complete Operational Runbooks (NixOS, Secrets, S3, DR)** (`#21`)
-  - **Files:** `docs/runbooks/{deploy,rollback,kernel-reboot,replace-instance,cache-gc,ses-production,restore,lost-device,upgrade-major,rotate-secrets}.md`
-  - **Traces:** `FR-INFRA-004`, `FR-HOST-002`, `FR-HOST-003`, `NFR-BKP-002`, `NFR-SEC-001`, `NFR-SEC-005`, `NFR-SEC-006`, `NFR-OPS-001`, `NFR-OPS-003`; SDS §2.10, §3.1, §4.9, §5.1; ADR-0018, ADR-0019, ADR-0020
+- [ ] **T5.3: Author Complete Operational Runbooks (`yozakura`, NixOS, S3, Git Migration, DR)** (`#21`)
+  - **Files:** `docs/runbooks/{deploy,rollback,kernel-reboot,replace-instance,cache-gc,git-migration,ses-production,restore,lost-device,upgrade-major,rotate-secrets}.md`
+  - **Traces:** `FR-INFRA-004`, `FR-HOST-002`, `FR-HOST-003`, `NFR-BKP-002`, `NFR-SEC-001`, `NFR-SEC-005`, `NFR-SEC-006`, `NFR-OPS-001`, `NFR-OPS-003`; SDS §2.10, §3.1, §4.11, §5.1; ADR-0018, ADR-0019, ADR-0020, ADR-0021
   - **Work:**
-    - `deploy.md`: first deploy sequence (AMI build -> `cdk deploy` -> first `Selfhost-Switch`), one-time `rustic`/`restic` init, AWS AI Cost Budget verification, secrets repo deploy keys + non-exempt force-push branch protection.
+    - `deploy.md`: first deploy sequence (AMI build -> `cdk deploy` -> first `Selfhost-Switch`), one-time `rustic`/`restic` init, AWS AI Cost Budget verification, `soft-serve` per-device users + `pre-receive` hook verification, Miniflux/Atuin first account & closing Atuin registration, default Stalwart CalDAV task list.
     - `rollback.md`: single-command SSM rollback to previous NixOS profile generation (`configurationLimit = 10`).
-    - `kernel-reboot.md`: verifying kernel-diff detection and scheduled `05:30 UTC` post-backup reboot with inhibitor locks.
+    - `kernel-reboot.md`: kernel-diff detection and `05:30 UTC` post-backup reboot with inhibitor locks.
     - `replace-instance.md`: AMI rebuild + deliberate instance replacement (`rustic` backup + DLM snapshot -> stop -> detach `/srv` -> update `amiId` + `cdk deploy` -> attach `/srv` -> verify pinned UID/GID ownership).
     - `cache-gc.md`: Nix binary cache S3 90-day lifecycle and manual closure GC.
+    - `git-migration.md`: migrating the Obsidian vault and `chezmoi` dotfiles repos off GitHub onto `soft-serve` (mirror, verify branches/tags/hooks, switch remotes, archive GitHub repos).
     - `ses-production.md`: SES production access request, bounce and complaint alarms, DMARC warm-up, optional EIP rDNS.
-    - `restore.md`: bare-metal restore inside 2-hour RTO documenting **both `rustic` and `restic`** (alternated in quarterly drills), Stalwart `--restore-backup`, and `us-east-2` photo & drive replica recovery.
-    - `lost-device.md`: lost/compromised device response (revoke WireGuard peer, Git deploy key, IAM Identity Center session or `phone-drive` IAM key, rotate secret manager master key, rotate `drive-crypt` keys if compromised).
-    - `upgrade-major.md`: NixOS release branch upgrade (`nixos-26.11` -> next stable) + major service upgrade + rollback.
+    - `restore.md`: bare-metal restore inside 2-hour RTO documenting **both `rustic` and `restic`** (alternated in quarterly drills), Stalwart online checkpoint restore, shared PostgreSQL restore (Ente + Miniflux + Atuin), and `us-east-2` photo & drive replica recovery.
+    - `lost-device.md`: lost/compromised device response covering WireGuard peer, `soft-serve` device user, `ntfy` device/agent token, Atuin session, IAM Identity Center session (or `phone-drive` key), secret manager master key rotation, and `drive-crypt` key rotation if compromised.
+    - `upgrade-major.md`: NixOS release branch upgrade (`nixos-26.11` -> next stable) + shared PostgreSQL major upgrade (Ente + Miniflux + Atuin together) + rollback.
     - `rotate-secrets.md`: annual SES SMTP & optional IAM user key rotation (incl. 90-day `phone-drive` if enabled).
   - **Verification:** Markdown link check + walkthrough against `specs/requirements.md` and `specs/design.md`.
 
 - [ ] **T5.4: Implement End-to-End Post-Deploy Verification Script (`scripts/verify.sh`)** (`#22`)
   - **Files:** `scripts/verify.sh`
-  - **Traces:** `FR-INFRA-003`, `FR-INFRA-004`, `FR-HOST-001`, `FR-NET-002`, `FR-NET-003`, `FR-NET-004`, `FR-SVC-002`, `NFR-SEC-007`, `NFR-SEC-008`, `NFR-BKP-001`, `NFR-OPS-004`; SDS §5.3; ADR-0018, ADR-0019, ADR-0020
+  - **Traces:** `FR-INFRA-003`, `FR-INFRA-004`, `FR-HOST-001`, `FR-NET-002..004`, `FR-SVC-001..009`, `FR-OPS-001..002`, `FR-THEME-001`, `NFR-SEC-007..008`, `NFR-BKP-001`, `NFR-OPS-004`; SDS §5.3; ADR-0018..0021
   - **Work:**
-    - Automate public DNS (`1.1.1.1`) & split-horizon DNS (`10.8.0.1`) checks across all 9 `serviceHostnames`, external `nmap` 8-port verification, off-VPN (`404`, incl. spoofed `X-Forwarded-For`) vs on-VPN (`200`/`302`) admin checks, `systemd-analyze security <= 4.0`, `/run/secrets` tmpfs `0400` check, TLS expiry (> 14 d), Chrony sync (`169.254.169.123`), `rustic`/`restic` cross-check, and CloudWatch `VixygreyServer/BackupSuccess` alarm check.
+    - Automate public DNS (`1.1.1.1`: `mail.`/`ntfy.` -> EIP, `NXDOMAIN` for `git.`/`rss.`/`photos-api.`/`atuin.`) & split-horizon DNS (`10.8.0.1`: all hostnames -> `10.8.0.1`), external `nmap` 6-port verification (asserting TCP `22` and `80` are filtered), off-VPN (`404` Dracula-Sakura error page, incl. spoofed `X-Forwarded-For`) vs on-VPN (`200`) checks, `systemd-analyze security <= 4.0`, `/run/secrets` tmpfs `0400`, wildcard & Stalwart TLS expiry (> 14 d), Chrony sync (`169.254.169.123`), `rustic`/`restic` cross-check, Route 53 health checks, `yozakura-*` alarms, and `yozakura motd` / `yozakura digest` checks.
   - **Verification:** `shellcheck scripts/verify.sh` and live execution green.
 
 - [ ] **T5.5: Production Cutover & Staging Validation** (`#23`)
   - **Traces:** `FR-INFRA-006`, `FR-HOST-002`; OVERVIEW §1.4
   - **Work:**
-    - Run custom AMI build, `cdk deploy`, `Selfhost-Switch`, and `scripts/verify.sh` against staging (`cdk/config.staging.json`), then deploy production and verify all services + alarms green.
+    - Run custom AMI build, `cdk deploy`, `Selfhost-Switch`, and `scripts/verify.sh` against staging (`cdk/config.staging.json`), then deploy production `yozakura` and verify all 9 native services, Route 53 health checks, and CloudWatch alarms green.
   - **Verification:** `scripts/verify.sh` exits `0` with all checks green.
 
-- [ ] **T5.6: Mandatory Go-Live Bare-Metal Restore, `rclone bisync`, and Deep Archive Restore Drills** (`#24`)
-  - **Traces:** `NFR-BKP-002`, `FR-CLIENT-001`, `FR-STORAGE-003`, `FR-STORAGE-005`; OVERVIEW §1.4, §10.4; ADR-0018, ADR-0019, ADR-0020
+- [ ] **T5.6: Mandatory Go-Live Bare-Metal Restore, `rclone bisync`, Deep Archive Restore, and Vault/`chezmoi` Migration Drills** (`#24`)
+  - **Traces:** `NFR-BKP-002`, `FR-CLIENT-001`, `FR-STORAGE-003`, `FR-STORAGE-005`, `FR-SVC-001`; OVERVIEW §1.4, §10.4; ADR-0018..0021
   - **Work:**
     - Execute `docs/runbooks/restore.md` onto a fresh NixOS EC2 instance from a nightly `rustic` snapshot, verifying restore procedures with both `rustic` and `restic`.
-    - Confirm total restore time <= 2 hours and verify existing WireGuard clients, Git secrets repo SSH, mail/JMAP, and Ente reconnect without client edits.
+    - Confirm total restore time <= 2 hours and verify existing WireGuard clients, `soft-serve` repos, mail/JMAP/CalDAV tasks, Miniflux, Atuin, and Ente reconnect without client edits.
     - Execute initial desktop `rclone bisync --resync` against `drive-crypt:docs` (verifying `us-east-2` drive replication and delete-marker non-replication), plus a `DEEP_ARCHIVE` upload and `rclone backend restore` round-trip against `archive-crypt:` (verifying Object Lock deletion denial).
-  - **Verification:** Recorded drill duration <= 2 h for both backup tools, `scripts/verify.sh` green on restored host, and verified bisync + Deep Archive restore output.
+    - Execute `docs/runbooks/git-migration.md` migrating Obsidian vault and `chezmoi` dotfiles off GitHub onto `soft-serve`.
+  - **Verification:** Recorded drill duration <= 2 h for both backup tools, `scripts/verify.sh` green on restored host, and verified bisync + Deep Archive restore + Git migration output.
 
-- [ ] **T5.7: Optional Later Evaluation: `youki` OCI Runtime for Any Remaining `oci-containers`** (`#44`, *narrowed & deferred per `ADR-0020`*)
-  - **Files:** `specs/adr/0018-rust-tooling.md`
-  - **Traces:** `NFR-SEC-003`; SDS §4.1; ADR-0018, ADR-0020
+- [ ] **T5.7: Execute 7-Day Memory Sizing Measurement (`t4g.medium` vs `t4g.small` Option) & Record `ADR-0021` `## Outcome`** (`#63`)
+  - **Files:** `specs/adr/0021-services-vpn-only-and-theme.md`
+  - **Traces:** `NFR-RES-001`, `FR-STORAGE-002`, `FR-SVC-001`, `FR-SVC-002`; SDS §4.1; ADR-0021
   - **Work:**
-    - Only applicable if any service remains on `virtualisation.oci-containers` (Podman backend) rather than a native NixOS module; evaluate `pkgs.youki` against `ADR-0018` C4 soak criteria and record result in `ADR-0018` `## Outcome`.
-  - **Verification:** Recorded outcome in `ADR-0018` `## Outcome` (or marked N/A if zero OCI containers are used).
+    - Measure peak RAM, swap, and per-service RSS across all 9 native services on `yozakura` over a continuous 7-day window.
+    - If peak usage leaves at least `40%` headroom on `2 GB`, document the option to downsize to `t4g.small`; otherwise keep `t4g.medium`.
+    - Confirm all `ADR-0021` `## Outcome` verification items are recorded (7-day sizing, Stalwart VTODO, TCP 80 omission, Ente desktop CORS, Obsidian mobile HTTPS Git). *(Note: `ADR-0018` C4 `youki` soak `#44` is N/A because zero OCI containers are deployed.)*
+  - **Verification:** Dated empirical results recorded in `specs/adr/0021-services-vpn-only-and-theme.md` `## Outcome`.

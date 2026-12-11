@@ -1,6 +1,6 @@
 # ADR-0014: Secrets sync over public SSH with key-only authentication
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0021](0021-services-vpn-only-and-theme.md) (all Git hosting including secrets sync is VPN-only via `soft-serve` on `10.8.0.1:22`)
 - **Date:** 2026-12-10
 - **Decision ID:** D14
 - **Related:** OVERVIEW §6.2
