@@ -113,8 +113,10 @@ in
     };
 
     environment.etc = {
-      "vesperine/soft-serve/hooks/pre-receive".source = "${preReceiveHook}/bin/vesperine-soft-serve-pre-receive";
-      "vesperine/soft-serve/hooks/post-receive-mirror".source = "${postReceiveMirrorHook}/bin/vesperine-soft-serve-post-receive-mirror";
+      "vesperine/soft-serve/hooks/pre-receive".source =
+        "${preReceiveHook}/bin/vesperine-soft-serve-pre-receive";
+      "vesperine/soft-serve/hooks/post-receive-mirror".source =
+        "${postReceiveMirrorHook}/bin/vesperine-soft-serve-post-receive-mirror";
       "vesperine/soft-serve/WELCOME.md".source = welcomeReadme;
     };
 
