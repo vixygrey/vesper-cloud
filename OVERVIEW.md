@@ -1,7 +1,7 @@
 # Self-Hosted Cloud, AI & Privacy Gateway on AWS — Project Overview
 
-> **Status:** Design (pre-implementation)
-> **Revision:** 2, derived from the original Architecture Brief. Rev 2 drops Vaultwarden: passwords and secrets come from your own Git-synced secret manager, with Forgejo as its sync remote. Rev 3 records decisions D1–D14 (§18), settled 2026-12-10.
+> **Status:** Architecture Narrative (Rev 3). For normative implementation details, exact image versions/digests, paths, and acceptance criteria, see [`specs/design.md`](./specs/design.md) and [`specs/requirements.md`](./specs/requirements.md) (precedence defined in [`AGENTS.md`](./AGENTS.md) §5).
+> **Project Identifier:** `vixygrey-server` (SSM prefix `/vixygrey-server/*`, non-identifying S3 `bucketPrefix` such as `vg-000000`).
 > **Convention:** `<domain>` is the apex domain you own; `<region>` is the AWS region.
 
 ---
@@ -83,7 +83,7 @@ Replace a set of commercial cloud services with modular, open-source services th
 | P4 | **Minimal long-lived credentials** | Use the instance profile and IMDSv2 wherever an SDK supports it. Where it can't (SES SMTP, possibly Ente), use narrowly scoped IAM users whose secrets live in SSM SecureString and are rendered at boot. |
 | P5 | **VPN-gated admin plane** | SSH, admin UIs, DNS and sync are reachable only through WireGuard. This is enforced by host firewall, bind addresses, split-horizon DNS and Caddy matchers, in layers. |
 | P6 | **Recoverable by construction** | Keys are generated once and stored off-box. Bootstrap is idempotent. The S3 buckets are versioned and the instance can't purge them. |
-| P7 | **Controlled updates** | Patches apply automatically within pinned major streams. Major upgrades are deliberate. |
+| P7 | **Controlled updates** | OS security patches apply automatically outside the backup window; container images pin exact versions + SHA256 digests updated via Renovate PRs (ADR-0017). |
 | P8 | **Fits a 4 GB Graviton host** | Every service has a memory budget, and new services must justify their footprint. |
 
 ---
@@ -329,22 +329,22 @@ Caddy also serves `/.well-known/caldav` and `/.well-known/carddav` redirects for
 
 ## 6. Service Catalog
 
-All web services attach to `selfhosted.network` (Podman bridge). Images are **fully qualified** and **stream-pinned**. Common Quadlet hardening: `NoNewPrivileges=true`, `DropCapability=ALL` (add back only what's required), `ReadOnly=true` where the app allows, `AutoUpdate=registry`, a memory cap via `PodmanArgs=--memory=…`, no `:Z`.
+All web services attach to `selfhosted.network` (rootful Podman bridge). Images are **fully qualified** and pinned to **exact versions + SHA256 digests** updated via Renovate PRs (ADR-0017; no `AutoUpdate=registry`). Common Quadlet hardening: `NoNewPrivileges=true`, `DropCapability=ALL` (add back only what's required), `ReadOnly=true` where the app allows, a memory cap via `PodmanArgs=--memory=…`, no `:Z`. See [`specs/design.md` §4](./specs/design.md) for the normative version matrix.
 
-| Service | Image (pin a stream) | Hostname / bind | Internal port | Persistent data | DB | Consistent backup method | Admin exposure | Mem budget* |
+| Service | Image (pinned with `@sha256:...` via Renovate) | Hostname / bind | Internal port | Persistent data | DB | Consistent backup method | Admin exposure | Mem budget* |
 |---|---|---|---|---|---|---|---|---|
-| Caddy | `docker.io/library/caddy:2-alpine` | `:80`, `:443` (0.0.0.0) | — | `/srv/caddy/{data,config}` | — | file copy | n/a | 64 MB |
-| Stalwart | `docker.io/stalwartlabs/stalwart:<major>` (verify name) | `mail.`; host `:25,:465,:587,:993` | 8080 | `/srv/stalwart` (index/metadata) + S3 `mail-blobs` (bodies) [D9] | RocksDB (embedded) | Stalwart export of the index or stop/snapshot/start; blobs protected by S3 versioning | VPN (Caddy policy) | 384 MB |
-| Forgejo | `codeberg.org/forgejo/forgejo:15` (LTS) | `git.`; host `<private-ip>:22` [D7] | 3000, 22 | `/srv/forgejo` (incl. the secrets repo) | SQLite | `sqlite3 .backup` (**critical**: holds the secrets repo) | VPN | 384 MB |
-| SFTPGo | `docker.io/drakkan/sftpgo:<v2.x>` | `files.` | 8080 | `/srv/sftpgo` + S3 | SQLite/bolt (config) | `sqlite3 .backup` (or file if bolt) | VPN | 128 MB |
-| Ente museum | `ghcr.io/ente-io/server:<pinned>` | `photos-api.` | 8080 | S3 + `/srv/ente/museum.yaml` | → Postgres | — | CLI only | 192 MB |
-| Ente web | `ghcr.io/ente-io/web:<pinned>` | `photos.`, `albums.` (+`accounts.` optional) | 3000/3002… | — (static) | — | — | — | 96 MB |
-| Postgres | `docker.io/library/postgres:16-alpine` | internal only | 5432 | `/srv/ente/postgres` | Postgres | `pg_dumpall` | — | 256 MB |
-| ntfy | `docker.io/binwiederhier/ntfy:<v2.x>` | `ntfy.` | 80 | `/srv/ntfy` | SQLite (auth + cache) | `sqlite3 .backup` | n/a | 48 MB |
+| Caddy | `docker.io/library/caddy:<2.x-alpine>` | `:80/tcp`, `:443/tcp` (0.0.0.0) | — | `/srv/caddy/{data,config}` | — | file copy | n/a | 64 MB |
+| Stalwart | `docker.io/stalwartlabs/stalwart:<1.x>` | `mail.`; host `:25,:465,:587,:993` | 8080 | `/srv/stalwart` + S3 `${bucketPrefix}-mail-blobs` [D9] | RocksDB (embedded) | Built-in online RocksDB checkpoint backup; blobs protected by S3 versioning | VPN (Caddy policy) | 384 MB |
+| Forgejo | `codeberg.org/forgejo/forgejo:<15.x-rootless>` (LTS) | `git.`; host `<private-ip>:22 -> 2222` [D7] | 3000, 2222 | `/srv/forgejo` (incl. the secrets repo) | SQLite | `sqlite3 .backup` (**critical**: holds the secrets repo) | VPN | 384 MB |
+| SFTPGo | `docker.io/drakkan/sftpgo:<v2.x>` | `files.` | 8080 | `/srv/sftpgo` + S3 | SQLite (config) | `sqlite3 .backup` | VPN | 128 MB |
+| Ente server | `ghcr.io/ente/server:<pinned>` | `photos-api.` | 8080 | S3 + rendered `museum.yaml` | → Postgres | — | CLI only | 192 MB |
+| Ente web | `ghcr.io/ente/web:<pinned>` | `photos.`, `albums.` | 3000/3002 | — (static) | — | — | — | 96 MB |
+| Postgres | `docker.io/library/postgres:<16.x-alpine>` | internal only | 5432 | `/srv/ente/postgres` | Postgres | `pg_dumpall` | — | 256 MB |
+| ntfy | `docker.io/binwiederhier/ntfy:<v2.x>` | `ntfy.`; loopback `127.0.0.1:2586` | 80 | `/srv/ntfy` | SQLite (auth + cache) | `sqlite3 .backup` | n/a | 48 MB |
 | FreshRSS | `docker.io/freshrss/freshrss:<1.x>` | `rss.` | 80 | `/srv/freshrss` | SQLite | `sqlite3 .backup` | in-app | 128 MB |
 | Linkding | `docker.io/sissbruecker/linkding:<1.x>` | `links.` | 9090 | `/srv/linkding` | SQLite | `sqlite3 .backup` | VPN (Django admin) | 192 MB |
-| Syncthing | `docker.io/syncthing/syncthing:<1.x>` | `10.8.0.1:8384`, `10.8.0.1:22000` | — | `/srv/syncthing` | LevelDB (index, rebuildable) | file copy of config; data synced elsewhere | VPN only | 192 MB |
-| Blocky | `ghcr.io/0xerr0r/blocky:<v0.x>` | `10.8.0.1:53` tcp/udp | — | `/srv/blocky/config.yml` | — | file copy | VPN only | 160 MB |
+| Syncthing | `docker.io/syncthing/syncthing:<2.x>` | `10.8.0.1:8384`, `10.8.0.1:22000` | — | `/srv/syncthing` | SQLite (index) | `sqlite3 .backup` + config copy; data synced elsewhere | VPN only | 192 MB |
+| Blocky | `ghcr.io/0xerr0r/blocky:<v0.x>` | `10.8.0.1:53` tcp/udp | — | config in `/etc/vixygrey-server/config/blocky` | — | rebuildable from Git | VPN only | 160 MB |
 
 \*These are starting caps to tune after a week of `podman stats`. Total ≈ **2.3 GB** for containers, which leaves room for the OS, page cache and burst. Add a 2 GB swapfile or zram.
 
@@ -354,7 +354,7 @@ All web services attach to `selfhosted.network` (Podman bridge). Images are **fu
 - **Forgejo:** `DISABLE_REGISTRATION=true`, `REQUIRE_SIGNIN_VIEW=true`, `SSH_PORT=22` (container port published on the instance's private IP:22) [D7], SMTP through Stalwart. It is also the sync remote for your secret manager, so it now holds the most valuable data on the box (see §6.2).
 - **SFTPGo:** S3 filesystem with **empty** key/secret so the SDK falls back to IMDS (needs hop limit 2). WebDAV at `/webdav` (verify the path in your version). Expiring share links.
 - **Ente:** the mobile and desktop apps are pointed at `https://photos-api.<domain>`. `museum.yaml` sets `apps.public-albums: https://albums.<domain>`, S3 bucket config, `key.*`/`jwt.*` secrets from SSM, and SMTP through Stalwart for OTPs. Admin whitelisting is done with the Ente CLI.
-- **ntfy:** `auth-default-access: deny-all`, plus `everyone:up*:write-only` for UnifiedPush. Topic `alerts` is writable by a `server` user token.
+- **ntfy:** declarative `auth-default-access: deny-all`, `auth-users`, `auth-access` (`*:up*:write-only` for UnifiedPush and `server:alerts:wo`), and `auth-tokens` rendered from SSM. Also published on `127.0.0.1:2586` for reliable host alerting.
 - **Syncthing:** disable global discovery, relays and NAT-PMP. Peers use the static address `tcp://10.8.0.1:22000`.
 - **Blocky and Syncthing units:** `Requires=wg-quick@wg0.service` and `After=wg-quick@wg0.service`.
 
@@ -511,12 +511,12 @@ Repository: `s3:https://s3.<region>.amazonaws.com/<domain>-ec2-backups`. The run
 
 | Layer | Mechanism | Policy |
 |---|---|---|
-| Host packages | `unattended-upgrades` | Security pocket; **auto-reboot 04:30 UTC** when required |
-| Containers | `podman-auto-update.timer` (daily) | Only within pinned streams. Rolls back if the unit fails to start (`podman auto-update` rollback) |
-| Major versions | Manual PR in this repo | Snapshot → bump tag → deploy bundle → verify |
-| Forgejo | LTS track (v15 → v19 LTS in 2027) | Follow LTS only |
+| Host packages | `unattended-upgrades` | Security pocket; **auto-reboot 05:30 UTC** when required (backups hold a `systemd-inhibit` lock) |
+| Containers | Renovate PRs (ADR-0017) | Exact version + SHA256 digest pinning; `podman-auto-update.timer` disabled; deployed via PR + CI |
+| Major versions | Manual PR in this repo | Snapshot → bump tag/digest → deploy bundle → verify |
+| Forgejo | LTS track (`15.x-rootless` → v19 LTS in 2027) | Follow LTS only |
 | Ubuntu | 24.04 LTS | Plan the 26.04 move after its first point release |
-| CDK / Node deps | Dependabot-style review in Forgejo | Monthly |
+| CDK / Node / Actions deps | Renovate PRs | Weekly/monthly |
 
 ---
 
@@ -703,25 +703,26 @@ Levers: a 1-year Compute Savings Plan (roughly a third off compute), keeping pho
 ### 17.2 First deploy
 
 ```
-1. scripts/gen-wireguard.sh            # server + peer keys
-2. scripts/seed-secrets.sh             # writes /selfhost/* SecureStrings
-3. cd cdk && npx cdk deploy            # VPC, SG, EIP, buckets, role, DNS, SES identity, alarms, instance
-   UserData (loader, < 2 KB):
-     apt-get install -y awscli jq
-     aws s3 cp s3://<asset>/host.zip /opt/selfhost/ && unzip …
-     /opt/selfhost/bootstrap.sh
+1. scripts/gen-wireguard.sh            # server + peer keys into .secrets/
+2. scripts/seed-secrets.sh             # writes /vixygrey-server/* SecureStrings
+3. cd cdk && npx cdk deploy --all      # VPC, SG, EIP, buckets, role, A records, alarms, instance
+   UserData (constant loader, < 2 KB):
+     install official AWS CLI v2 ARM64 installer (PGP-verified) + jq + unzip
+     read /vixygrey-server/bundle/s3-uri from SSM, download & extract host bundle
+     /opt/vixygrey-server/host/bootstrap.sh
 4. bootstrap.sh:
-     packages (podman, wireguard, nftables, restic, sqlite3, unattended-upgrades)
-     format/mount /srv data volume if empty
-     sysctl, sshd (ListenAddress 10.8.0.1), nftables
-     render templates from SSM → /etc/…
-     wg-quick@wg0 enable --now
-     install Quadlets → systemctl daemon-reload → start units
-     enable timers (backup, auto-update, disk-check)
-5. Manual: SES SMTP credentials (if not a custom resource), SES production access request,
+     packages (podman, wireguard, nftables, restic, sqlite3, chrony, unattended-upgrades)
+     sync Chrony to 169.254.169.123; cap journald (14d / 256M)
+     format/mount /srv by deterministic volume ID if empty; create 2 GiB swapfile
+     sysctl, sshd (disable ssh.socket, ListenAddress 10.8.0.1), isolated nftables table
+     render templates & secrets from SSM → /etc/vixygrey-server/
+     wg-quick@wg0 enable --now (or wg syncconf)
+     render & install Quadlets (incl. Forgejo private-IP drop-in) → quadlet -dryrun → start units
+     enable timers (backup, disk-check, cert-check, podman-prune); disable podman-auto-update
+5. Manual: one-time restic init, verify AWS AI Cost Budget, SES production access request,
            Anthropic model access in Bedrock, EIP rDNS request (optional)
-6. App first-run: create admin accounts, then lock signups (Forgejo, Ente CLI whitelist); create the private secrets repo, add one SSH key per device, protect its default branch
-7. scripts/verify.sh
+6. App first-run: verify locked signups; create the private secrets repo, add per-device write deploy keys, protect default branch for all pushers
+7. scripts/verify.sh + mandatory go-live restore drill (T5.6)
 ```
 
 ### 17.3 Config-only change
