@@ -1,8 +1,8 @@
 # System Requirements Specification (SRS)
 
 - **Project:** `vixygrey-server`
-- **Status:** Baseline (Rev 3 + Design Review Remediation + ADR-0018 Rust Tooling)
-- **Target Region:** `us-west-2` (primary), `us-east-2` (photo replica)
+- **Status:** Baseline (Rev 3 + Design Review Remediation + ADR-0018 Rust Tooling + ADR-0019 File Storage via `rclone crypt`)
+- **Target Region:** `us-west-2` (primary), `us-east-2` (photo and drive replicas)
 - **Precedence:** Normative for acceptance criteria (see [`AGENTS.md`](../AGENTS.md) §5)
 - **References:** [`specs/design.md`](./design.md), [`specs/adr/README.md`](./adr/README.md), [`OVERVIEW.md`](../OVERVIEW.md)
 
@@ -16,8 +16,8 @@
 
 ### 1.2 Target Client Environment
 
-- **Desktop (Linux / macOS):** Terminal-first environment connecting over split-tunnel WireGuard (with an on-demand full-tunnel profile) and standard protocols (JMAP/IMAP/SMTP, CalDAV/CardDAV, WebDAV, Git over SSH, Google Reader API, ntfy HTTP/WebSocket, and direct Amazon Bedrock API calls via AWS IAM Identity Center).
-- **Mobile (de-Googled Android / CalyxOS or GrapheneOS):** Connects via the WireGuard app, uses ntfy as its UnifiedPush distributor, syncs end-to-end encrypted photos with Ente Photos, and accesses the Git-synced secret manager through Termux and its CLI.
+- **Desktop (Linux / macOS):** Terminal-first environment connecting over split-tunnel WireGuard (with an on-demand full-tunnel profile) and standard protocols (JMAP/IMAP/SMTP, CalDAV/CardDAV, Git over SSH, Google Reader API, ntfy HTTP/WebSocket), plus direct AWS HTTPS calls for Amazon Bedrock and client-encrypted S3 storage (`rclone crypt`) via AWS IAM Identity Center.
+- **Mobile (de-Googled Android / CalyxOS or GrapheneOS):** Connects via the WireGuard app, uses ntfy as its UnifiedPush distributor, syncs end-to-end encrypted photos with Ente Photos, and accesses the Git-synced secret manager and on-demand `rclone crypt` drive storage through Termux.
 
 ### 1.3 Non-Goals (v1)
 
@@ -27,6 +27,7 @@
 4. Anonymity-grade VPN routing (the VPN provides trusted egress and DNS filtering, not anonymity).
 5. Multi-tenant public signups or enterprise SSO/OIDC identity management.
 6. Regulated data processing (HIPAA/PHI, PCI-DSS).
+7. Third-party file sharing and browser-based file management (personal files and cold archives are stored directly in S3 using client-side `rclone crypt` encryption per `ADR-0019`).
 
 ### 1.4 Requirement Conventions
 
@@ -120,19 +121,18 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 
 ### 2.2 Object Storage and Replication (`FR-STORAGE`)
 
-#### `FR-STORAGE-001`: Primary Versioned S3 Buckets with Non-Identifying Prefix
+#### `FR-STORAGE-001`: Primary Server-Accessed S3 Buckets with Non-Identifying Prefix
 - **Priority:** Must
-- **References:** SDS §2.4; ADR-0009
-- **Description:** `StorageConstruct` must create four buckets in `us-west-2` using a dot-free, non-identifying `bucketPrefix` from config (for example `vg-000000` in examples) so bucket names neither break virtual-hosted-style TLS nor leak the apex domain:
-  1. `${bucketPrefix}-cloud-drive` (SFTPGo storage backend)
-  2. `${bucketPrefix}-ente-photos` (Ente encrypted object store)
-  3. `${bucketPrefix}-mail-blobs` (Stalwart message body and attachment blob store)
-  4. `${bucketPrefix}-ec2-backups` (restic backup repository)
-  All four buckets must enforce `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, noncurrent version expiration after 30 days, and incomplete multipart upload abortion after 7 days. `${bucketPrefix}-ec2-backups` must remain in S3 Standard with no Glacier transition.
+- **References:** SDS §2.4; ADR-0009, ADR-0018, ADR-0019
+- **Description:** `StorageConstruct` must create three server-accessed primary buckets in `us-west-2` using a dot-free, non-identifying `bucketPrefix` from config (for example `vg-000000` in examples) so bucket names neither break virtual-hosted-style TLS nor leak the apex domain:
+  1. `${bucketPrefix}-ente-photos` (Ente encrypted object store)
+  2. `${bucketPrefix}-mail-blobs` (Stalwart message body and attachment blob store)
+  3. `${bucketPrefix}-ec2-backups` (`rustic`/`restic` backup repository)
+  All three buckets must enforce `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, noncurrent version expiration after 30 days, and incomplete multipart upload abortion after 7 days. `${bucketPrefix}-ec2-backups` must remain in S3 Standard with no Glacier transition. Client-only file buckets (`-drive` and `-archive`) are defined separately in `FR-STORAGE-004` and `FR-STORAGE-005` and are inaccessible to the EC2 instance role.
 - **Acceptance Criteria:**
   - None of the bucket names contain dots (`.`) or the apex domain name.
-  - All four buckets reject unencrypted HTTP requests and public ACL/policy assignments.
-  - Lifecycle rules for 30-day noncurrent expiration and 7-day incomplete multipart abort are active on all four buckets.
+  - All three buckets reject unencrypted HTTP requests and public ACL/policy assignments.
+  - Lifecycle rules for 30-day noncurrent expiration and 7-day incomplete multipart abort are active on all three buckets.
 
 #### `FR-STORAGE-002`: Ente Photos Bucket CORS Policy
 - **Priority:** Must
@@ -141,15 +141,30 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **Acceptance Criteria:**
   - Browser preflight (`OPTIONS`) requests from `https://photos.<domain>` and `https://albums.<domain>` receive matching `Access-Control-Allow-*` and `Access-Control-Expose-Headers: ETag` headers.
 
-#### `FR-STORAGE-003`: Cross-Region Photo Replication to `us-east-2`
+#### `FR-STORAGE-003`: Cross-Region Photo and Drive Replication to `us-east-2`
 - **Priority:** Must
-- **References:** SDS §2.4; ADR-0012
-- **Description:** `VixygreyServerReplicaStack` in `us-east-2` must provision `${bucketPrefix}-ente-photos-replica` with `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, and a 90-day noncurrent version expiration lifecycle rule. `StorageConstruct` must configure S3 Cross-Region Replication from `${bucketPrefix}-ente-photos` to `${bucketPrefix}-ente-photos-replica` using a dedicated `s3.amazonaws.com` service IAM role. Delete-marker replication must be disabled, and the EC2 instance role must have zero permissions on the replica bucket.
+- **References:** SDS §2.4; ADR-0012, ADR-0019
+- **Description:** `VixygreyServerReplicaStack` in `us-east-2` must provision two replica buckets (`${bucketPrefix}-ente-photos-replica` and `${bucketPrefix}-drive-replica`), each with `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, and a 90-day noncurrent version expiration lifecycle rule. `StorageConstruct` must configure S3 Cross-Region Replication from `${bucketPrefix}-ente-photos` -> `${bucketPrefix}-ente-photos-replica` and from `${bucketPrefix}-drive` -> `${bucketPrefix}-drive-replica` (replicating drive objects as `INTELLIGENT_TIERING`) using dedicated `s3.amazonaws.com` service IAM roles. Delete-marker replication must be disabled on both rules, and neither `EC2-VixygreyServer-Role` nor device permission sets may have any permissions on either replica bucket.
 - **Acceptance Criteria:**
-  - Objects uploaded to `${bucketPrefix}-ente-photos` replicate automatically to `${bucketPrefix}-ente-photos-replica`.
-  - Deleting an object in `${bucketPrefix}-ente-photos` does not replicate a delete marker to `${bucketPrefix}-ente-photos-replica`.
-  - `aws s3 ls s3://${bucketPrefix}-ente-photos-replica` executed using the EC2 instance profile fails with `AccessDenied`.
+  - Objects uploaded to `${bucketPrefix}-ente-photos` and `${bucketPrefix}-drive` replicate automatically to `${bucketPrefix}-ente-photos-replica` and `${bucketPrefix}-drive-replica` respectively.
+  - Deleting an object in either primary bucket does not replicate a delete marker to its replica.
+  - Listing either replica bucket using the EC2 instance profile or the desktop `DriveSync` / `ArchiveWrite` permission sets fails with `AccessDenied`.
 
+#### `FR-STORAGE-004`: Client-Encrypted Direct Drive Bucket (`${bucketPrefix}-drive`)
+- **Priority:** Must
+- **References:** SDS §2.4; ADR-0019
+- **Description:** `StorageConstruct` must provision `${bucketPrefix}-drive` in `us-west-2` with `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, and zero CORS rules. Lifecycle policies must transition current objects to `INTELLIGENT_TIERING` at day 0 (so large media objects tier down automatically while small documents under 128 KB stay in the frequent tier), expire noncurrent versions after 30 days, and abort incomplete multipart uploads after 7 days. The bucket is replicated to `${bucketPrefix}-drive-replica` (`FR-STORAGE-003`) and holds two top-level logical prefixes under `rclone crypt`: `docs/` (scheduled two-way desktop sync, on-demand phone access) and `media/` (write-once streaming/copy on demand, excluded from bisync). `EC2-VixygreyServer-Role` must have **zero** IAM statements referencing this bucket.
+- **Acceptance Criteria:**
+  - CDK Jest tests confirm `${bucketPrefix}-drive` enforces `BLOCK_ALL`, `S3_MANAGED`, `enforceSSL`, versioning, `RETAIN`, day-0 `INTELLIGENT_TIERING`, 30-day noncurrent expiry, 7-day multipart abort, zero CORS, and replication to `${bucketPrefix}-drive-replica` with delete-marker replication off.
+  - `EC2-VixygreyServer-Role` IAM policy contains zero references to `${bucketPrefix}-drive` or `${bucketPrefix}-drive-replica`.
+
+#### `FR-STORAGE-005`: Cold Archive Bucket with S3 Object Lock (`${bucketPrefix}-archive`)
+- **Priority:** Must
+- **References:** SDS §2.4; ADR-0019
+- **Description:** `StorageConstruct` must provision `${bucketPrefix}-archive` in `us-west-2` with `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, and **S3 Object Lock** enabled at bucket creation time (`objectLockEnabled: true`, `objectLockDefaultRetention: ObjectLockRetention.governance(Duration.days(365))`). Objects are uploaded directly with storage class `DEEP_ARCHIVE` (180-day minimum billing, multi-hour restore). Lifecycle rules expire noncurrent versions after the retention period ends (366 days) and abort incomplete multipart uploads after 7 days. Cross-region replication is intentionally omitted by default (Deep Archive already spans multiple AZs). `EC2-VixygreyServer-Role` and phone credentials must have **zero** access to this bucket.
+- **Acceptance Criteria:**
+  - CDK Jest tests confirm `${bucketPrefix}-archive` sets `ObjectLockEnabled: true` with 365-day `GOVERNANCE` default retention at creation time, `BLOCK_ALL`, `S3_MANAGED`, `enforceSSL`, versioning, `RETAIN`, and 7-day multipart abort.
+  - Attempting to delete or overwrite a locked archive object using desktop `ArchiveWrite` credentials fails with `AccessDenied`.
 ---
 
 ### 2.3 Network, Firewall, VPN, and Access Control (`FR-NET`)
@@ -173,34 +188,33 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - `input`: accept `established,related`, `iif lo`, `iif wg0 ip saddr 10.8.0.0/24`, container DNS-only requests (`iifname "podman*" ip daddr 10.89.0.1 { udp, tcp } dport 53`), host-served public UDP `51820` (WireGuard), and rate-limited essential ICMP. Containers must **not** have blanket access to host `sshd` or `10.8.0.1` admin listeners.
   - `forward`: accept `established,related`, DNAT'd public container flows (`ct status dnat ct original proto-dst { 25, 80, 443, 465, 587, 993 }` and rate-limited `ct status dnat ct original proto-dst 22 ct state new`), `iif wg0`, and `iif podman*`.
   - `postrouting`: masquerade `ip saddr 10.8.0.0/24` strictly on the uplink interface (`oifname "${UPLINK_IFACE}"`), never on `wg0` or `podman*`.
-  - Host `sshd` (with Ubuntu 24.04 `ssh.socket` disabled) must bind strictly to `ListenAddress 10.8.0.1` (port 22). Forgejo rootless container SSH must bind strictly to `<private-eni-ip>:22` (forwarding to container port `2222`). Blocky (`:53`) and Syncthing (`:8384`, `:22000`) must bind strictly to `10.8.0.1`.
+  - Host `sshd` (with Ubuntu 24.04 `ssh.socket` disabled) must bind strictly to `ListenAddress 10.8.0.1` (port 22). Forgejo rootless container SSH must bind strictly to `<private-eni-ip>:22` (forwarding to container port `2222`). Blocky (`:53`) must bind strictly to `10.8.0.1`.
 - **Acceptance Criteria:**
   - External internet connections to Caddy (`80/443`), Forgejo (`22`), and Stalwart (`25/465/587/993`) succeed through the `forward` chain DNAT allowlist.
   - Running `systemctl reload nftables` preserves all published Podman container ports.
   - Connecting to `<EIP>:22` reaches Forgejo's SSH server; connecting to `10.8.0.1:22` over WireGuard reaches host `sshd`.
-  - A container on `selfhosted.network` cannot establish a TCP connection to `10.8.0.1:22` or `10.8.0.1:8384`.
-  - `ss -tulnp` confirms `sshd`, Blocky, and Syncthing bind exclusively to `10.8.0.1`.
+  - A container on `selfhosted.network` cannot establish a TCP connection to `10.8.0.1:22`.
+  - `ss -tulnp` confirms `sshd` and Blocky bind exclusively to `10.8.0.1`.
 
 #### `FR-NET-003`: Split-Horizon DNS and Ad/Tracker Filtering via Blocky
 - **Priority:** Must
-- **References:** SDS §4.2; ADR-0016
-- **Description:** Blocky must run on `10.8.0.1:53` (TCP/UDP) ordered after `wg-quick@wg0.service`, reading its rendered config from `/etc/vixygrey-server/config/blocky/config.yml`. Its `customDNS` mapping must be generated from the same canonical `serviceHostnames` array used by Route 53 (`mail`, `git`, `files`, `photos`, `photos-api`, `albums`, `ntfy`, `rss`, `links`, `autoconfig`) so every hosted service domain resolves to `10.8.0.1` for VPN peers. Upstream resolvers must use DNS-over-HTTPS (Quad9 primary, Cloudflare secondary) with ad/tracker blocklists enabled.
+- **References:** SDS §4.2; ADR-0016, ADR-0019
+- **Description:** Blocky must run on `10.8.0.1:53` (TCP/UDP) ordered after `wg-quick@wg0.service`, reading its rendered config from `/etc/vixygrey-server/config/blocky/config.yml`. Its `customDNS` mapping must be generated from the same canonical `serviceHostnames` array used by Route 53 (`mail`, `git`, `photos`, `photos-api`, `albums`, `ntfy`, `rss`, `links`, `autoconfig`) so every hosted service domain resolves to `10.8.0.1` for VPN peers. Upstream resolvers must use DNS-over-HTTPS (Quad9 primary, Cloudflare secondary) with ad/tracker blocklists enabled.
 - **Acceptance Criteria:**
   - Every hostname in `serviceHostnames` resolves to `10.8.0.1` via `dig @10.8.0.1` and to `<EIP>` via `dig @1.1.1.1`.
   - Known ad/tracking domains queried against `10.8.0.1` return `0.0.0.0` or `NXDOMAIN`.
 
 #### `FR-NET-004`: Reverse Proxy TLS Termination and VPN-Gated Admin Routing
 - **Priority:** Must
-- **References:** SDS §4.3, Appendix A; ADR-0016, ADR-0018
-- **Description:** The reverse proxy (currently Caddy; Ferron gated on passing all 10 PoC criteria in ADR-0018, with the non-active proxy documented as fallback in SDS Appendix A) must terminate TLS on `:80/tcp` and `:443/tcp` (TCP only; no UDP `443` unless Security Group, nftables, and `FR-INFRA-003` are updated together) for all web hostnames using automated ACME HTTP-01 certificates persisted under `/srv`. Client IP matching must derive strictly from the TCP peer (spoofed external `X-Forwarded-For` headers must never satisfy the VPN allowlist), while forwarding accurate client IP headers to upstreams. Routing rules must enforce VPN-only (`10.8.0.0/24`) access for all admin interfaces and sensitive paths, returning HTTP `404` to non-VPN clients:
+- **References:** SDS §4.3, Appendix A; ADR-0016, ADR-0018, ADR-0019
+- **Description:** The reverse proxy (Caddy active after Ferron `2.8.1` failed Criterion 8 in `ADR-0018`, with Ferron tracked as deferred candidate in SDS Appendix A) must terminate TLS on `:80/tcp` and `:443/tcp` (TCP only; no UDP `443` unless Security Group, nftables, and `FR-INFRA-003` are updated together) for all web hostnames using automated ACME HTTP-01 certificates persisted under `/srv`. Client IP matching must derive strictly from the TCP peer (spoofed external `X-Forwarded-For` headers must never satisfy the VPN allowlist), while forwarding accurate client IP headers to upstreams. Routing rules must enforce VPN-only (`10.8.0.0/24`) access for all admin interfaces and sensitive paths, returning HTTP `404` to non-VPN clients:
   - `git.<domain>`: block `/admin*` and `/-/admin*` off-VPN; proxy public repo/web paths to `forgejo:3000`.
   - `mail.<domain>`: allowlist only `/.well-known/*`, `/jmap*`, `/dav/*`, and `/auth/*` off-VPN (plus `301` redirects from `/.well-known/caldav` and `/.well-known/carddav` to Stalwart DAV paths); restrict Stalwart web admin (`/admin*`, `/`) to `10.8.0.0/24`.
-  - `files.<domain>`: block `/web/admin*` and `/api/v2/*` off-VPN; route `/webdav*` to `sftpgo:8081` and allow public share links and user web client on `sftpgo:8080`.
   - `links.<domain>`: block `/admin*` (Django admin) off-VPN.
   - `rss.<domain>`, `ntfy.<domain>` (including long-lived WebSocket/SSE streams >= 1 hour), `autoconfig.<domain>`, `photos.<domain>`, `albums.<domain>`, `photos-api.<domain>` (streaming uploads/downloads without whole-body buffering): proxy to respective internal containers on `selfhosted.network`.
   The active reverse proxy configuration must be validated non-interactively in CI with a command that exits non-zero on error.
 - **Acceptance Criteria:**
-  - Off-VPN requests (including requests with spoofed `X-Forwarded-For: 10.8.0.3`) to `https://git.<domain>/-/admin`, `https://mail.<domain>/admin`, `https://files.<domain>/web/admin`, and `https://links.<domain>/admin/` return HTTP `404`.
+  - Off-VPN requests (including requests with spoofed `X-Forwarded-For: 10.8.0.3`) to `https://git.<domain>/-/admin`, `https://mail.<domain>/admin`, and `https://links.<domain>/admin/` return HTTP `404`.
   - On-VPN requests (sourced from `10.8.0.x` via split-horizon DNS and un-masqueraded `wg0` routing) to those same URLs return HTTP `200` or the application login redirect (`302`/`303`).
   - CI validates the rendered proxy config cleanly and fails on syntax errors.
 ---
@@ -226,19 +240,11 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - **Certificates:** Stalwart obtains TLS certificates for `mail.<domain>` via ACME DNS-01 against Route 53 with IAM permissions restricted to `_acme-challenge.*` `TXT` records.
   - **Storage:** Message bodies and blobs are stored in S3 (`${bucketPrefix}-mail-blobs`, `verifyAfterWrite: false` for AWS S3), while metadata/config/indexes remain in RocksDB under `/srv/stalwart/data`.
   - **Outbound Relay & DNS:** Outbound mail relays through Amazon SES (`email-smtp.us-west-2.amazonaws.com:587` with STARTTLS) signed by SES Easy DKIM (without double-signing in Stalwart). `DnsMailConstruct` provisions MX (`10 mail.<domain>`), apex SPF (`v=spf1 include:amazonses.com -all`), `_dmarc` TXT, SES Easy DKIM CNAMEs, `bounce.<domain>` MAIL FROM records, and SRV records (`_caldavs._tcp`, `_carddavs._tcp`, `_imaps._tcp`, `_submissions._tcp`).
-  - **Internal App Relay:** Declaratively provisioned Stalwart accounts (`forgejo@`, `ente@`, `sftpgo@`) authenticate to `stalwart:587` over `selfhosted.network` using credentials rendered from SSM.
+  - **Internal App Relay:** Declaratively provisioned Stalwart accounts (`forgejo@`, `ente@`) authenticate to `stalwart:587` over `selfhosted.network` using credentials rendered from SSM.
 - **Acceptance Criteria:**
   - Outbound test email to an external recipient passes SPF, DKIM, and DMARC alignment checks.
   - Inbound email from an external provider is stored in `${bucketPrefix}-mail-blobs` and readable over JMAP and IMAPS (`:993`).
   - CalDAV and CardDAV clients discover endpoints via `/.well-known/` or SRV records and sync events/contacts.
-
-#### `FR-SVC-003`: SFTPGo Cloud Drive on S3
-- **Priority:** Must
-- **References:** SDS §4.7
-- **Description:** SFTPGo (`docker.io/drakkan/sftpgo:v2.7.6@sha256:...`) must serve `files.<domain>` backed by `${bucketPrefix}-cloud-drive` using empty static S3 credentials so the AWS SDK authenticates via the EC2 instance profile (IMDSv2 hop limit 2). It must expose WebDAV, the user web client, and expiring share links publicly while restricting `/web/admin*` and `/api/v2/*` to VPN peers. First-run admin credentials are seeded from SSM.
-- **Acceptance Criteria:**
-  - Uploading a file via WebDAV or the SFTPGo web client creates the corresponding object in `s3://${bucketPrefix}-cloud-drive`.
-  - Generating an expiring share link allows unauthenticated download until expiration.
 
 #### `FR-SVC-004`: Ente End-to-End Encrypted Photos on S3
 - **Priority:** Must
@@ -271,14 +277,6 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - An RSS reader client authenticates against `https://rss.<domain>/api/greader.php` and syncs feeds.
   - Bookmarks saved in `https://links.<domain>` persist in `/srv/linkding` SQLite database.
 
-#### `FR-SVC-007`: Syncthing 2.x VPN-Only Device Sync
-- **Priority:** Must
-- **References:** SDS §4.7
-- **Description:** Syncthing (`docker.io/syncthing/syncthing:2.2.0@sha256:...`, SQLite index) must bind its web GUI to `10.8.0.1:8384` and its sync engine to `10.8.0.1:22000`, storing state in `/srv/syncthing`. Global discovery, relay servers, and NAT-PMP must be disabled, GUI auth credentials seeded from SSM, and its systemd unit must declare `Requires=wg-quick@wg0.service` and `After=wg-quick@wg0.service`.
-- **Acceptance Criteria:**
-  - Syncthing makes zero outbound connections to public Syncthing relay or discovery servers.
-  - Peers connected over WireGuard sync folders using static peer address `tcp://10.8.0.1:22000`.
-
 #### `FR-SVC-008`: Desktop Amazon Bedrock Integration
 - **Priority:** Must
 - **References:** SDS §2.7, §5.4; ADR-0004
@@ -286,6 +284,23 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **Acceptance Criteria:**
   - Desktop CLI invokes configured Bedrock inference profiles using the SSO profile.
   - `EC2-VixygreyServer-Role` IAM policy contains no `bedrock:*` statements.
+
+---
+
+### 2.5 Client-Side Encrypted Storage and Archive (`FR-CLIENT`)
+
+#### `FR-CLIENT-001`: Zero-Knowledge `rclone crypt` Direct-to-S3 Sync, Media Streaming, and Cold Archive
+- **Priority:** Must
+- **References:** SDS §2.11, §4.9, §5.3; ADR-0013, ADR-0019
+- **Description:** Client devices must access S3 directly over HTTPS (outside the WireGuard tunnel) using two independent `rclone crypt` remotes (`drive-crypt` wrapping `${bucketPrefix}-drive` and `archive-crypt` wrapping `${bucketPrefix}-archive`), each configured with `filename_encryption = standard`, `directory_name_encryption = true`, and distinct password + salt (`password2`):
+  - **Desktop Documents:** Scheduled two-way sync every 10 minutes via user-level systemd timer or launchd running `rclone bisync` between local docs and `drive-crypt:docs` with `--check-access`, `--max-delete 10`, `--resilient`, `--recover`, and `--conflict-resolve none` (preserving both versions on conflict). First-time initialization runs `--resync --dry-run` followed by `--resync`. Timer failures alert ntfy `/alerts` via a device-scoped token.
+  - **Desktop Media:** Excluded from bisync; accessed via `rclone mount drive-crypt:media --vfs-cache-mode full` or ad-hoc `rclone copy`.
+  - **Desktop Archives:** Uploaded via `rclone copy <zip> archive-crypt:<path> --s3-storage-class DEEP_ARCHIVE`; restored via `rclone backend restore` followed by `rclone copy` once Glacier thaw finishes.
+  - **Phone (Termux):** On-demand `rclone copy` and `rclone ls` against `drive-crypt:` only; no background sync and zero archive access.
+- **Acceptance Criteria:**
+  - Objects listed directly in `s3://${bucketPrefix}-drive` and `s3://${bucketPrefix}-archive` show only encrypted filenames and ciphertext payloads.
+  - Initial desktop `rclone bisync --resync` and subsequent scheduled runs sync documents cleanly and preserve both copies on simulated conflicting edits.
+  - Uploading a zipped archive with `--s3-storage-class DEEP_ARCHIVE` succeeds, and a `rclone backend restore` + download test recovers the verified archive.
 
 ---
 
@@ -305,7 +320,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **Priority:** Must
 - **References:** SDS §2.7
 - **Description:** `EC2-VixygreyServer-Role` must:
-  1. Include an explicit `Deny` policy statement for `s3:DeleteObjectVersion`, `s3:PutBucketVersioning`, `s3:PutLifecycleConfiguration`, `s3:PutBucketPolicy`, and `s3:DeleteBucket` across all four primary buckets.
+  1. Include an explicit `Deny` policy statement for `s3:DeleteObjectVersion`, `s3:PutBucketVersioning`, `s3:PutLifecycleConfiguration`, `s3:PutBucketPolicy`, and `s3:DeleteBucket` across all three server-accessed primary buckets (`ente-photos`, `mail-blobs`, `ec2-backups`), and hold **zero** access to `${bucketPrefix}-drive`, `${bucketPrefix}-drive-replica`, `${bucketPrefix}-archive`, or `${bucketPrefix}-ente-photos-replica`.
   2. Grant `ssm:GetParametersByPath` / `ssm:GetParameter(s)` on **both** `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server` and `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/*` (required by AWS IAM for `--path /vixygrey-server`).
 - **Acceptance Criteria:**
   - Attempting `aws s3api delete-object --bucket ${bucketPrefix}-ec2-backups --key <k> --version-id <v>` from the EC2 instance fails with an explicit deny error.
@@ -316,7 +331,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **References:** SDS §4.1; ADR-0017, ADR-0018
 - **Description:** Every container service must be defined as a rootful Podman 4.9 systemd Quadlet (`.container` / `.network` units only; never Docker) using fully-qualified, exact-version + `@sha256:<digest>` pinned image references updated solely via Renovate PRs (`AutoUpdate=registry` omitted; `podman-auto-update.timer` disabled). Each `.container` unit must set:
   - `NoNewPrivileges=true`
-  - `DropCapability=ALL` (adding back only minimal required capabilities; zero for rootless images such as Forgejo rootless and SFTPGo)
+  - `DropCapability=ALL` (adding back only minimal required capabilities; zero for rootless images such as Forgejo rootless)
   - `ReadOnly=true` where supported by the container image
   - `PodmanArgs=--memory=<budget>`
   - Volume mounts without SELinux `:Z` relabel flags (Ubuntu 24.04 uses AppArmor)
@@ -343,8 +358,18 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - Zero unverified `curl | sh` or unpinned release downloads exist in UserData, `bootstrap.sh`, or `scripts/`.
   - Corrupting a binary checksum in a test causes the installer to abort with non-zero exit code without writing to `/usr/local/bin/`.
 
----
+#### `NFR-SEC-006`: Device S3 Identity Least Privilege and `rclone crypt` Key Custody
+- **Priority:** Must
+- **References:** SDS §2.11, §4.9; ADR-0004, ADR-0013, ADR-0019
+- **Description:** Client devices must access S3 buckets with narrow, revocable credentials and strict offline key custody (numbered `NFR-SEC-006` following `NFR-SEC-005` binary supply-chain verification):
+  1. **Desktop IAM Identity Center:** Provision two permission sets alongside `BedrockInvoke`: `DriveSync` (`s3:ListBucket`, `GetObject`, `PutObject`, `DeleteObject`, `AbortMultipartUpload`, `ListBucketMultipartUploads` on `${bucketPrefix}-drive` only; explicit `Deny` on `s3:DeleteObjectVersion`, `PutBucket*`, `PutLifecycleConfiguration`, `PutBucketVersioning`) and `ArchiveWrite` (`s3:ListBucket`, `PutObject`, `GetObject`, `RestoreObject`, `AbortMultipartUpload` on `${bucketPrefix}-archive` only; explicit `Deny` on `s3:DeleteObject*`, `PutObjectRetention`, `BypassGovernanceRetention`, `PutBucket*`). `rclone` uses `env_auth = true` with the AWS SSO profile (verified on AWS SDK for Go v2; `aws configure export-credentials` documented as fallback).
+  2. **Phone (Termux):** Prefer IAM Identity Center device-code login (`DriveSync` only). If interactive re-login proves unworkable on mobile, a dedicated IAM user `vixygrey-server-phone-drive` scoped solely to the `DriveSync` policy (zero archive or replica access) is permitted as a documented exception, with its key stored only in the phone's secret manager entry, rotated every 90 days, and revoked via the lost-device runbook.
+  3. **Crypt Key Custody:** Separate passwords and salts for `drive-crypt` and `archive-crypt` must be stored in the Git-synced secret manager AND backed up in offline physical/hardware escrow alongside the `rustic`/`restic` repository password. Neither key pair may ever be written to AWS SSM Parameter Store or the EC2 host.
+- **Acceptance Criteria:**
+  - CDK / IAM policy assertions confirm `DriveSync` denies version deletion and bucket policy/lifecycle changes, `ArchiveWrite` denies all deletes and Object Lock bypasses, and neither grants access to replica buckets.
+  - `docs/runbooks/crypt-key-escrow.md` and `docs/runbooks/lost-device.md` document key escrow, recovery, SSO session revocation, and `phone-drive` key revocation.
 
+---
 ### 3.2 Privacy and Log Hygiene (`NFR-PRIV`)
 
 #### `NFR-PRIV-001`: Log Minimization and Bounded Retention
@@ -363,20 +388,20 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 
 #### `NFR-RES-001`: 4 GiB Memory Footprint and Swap Safety Net
 - **Priority:** Must
-- **References:** SDS §3.1, §4.1; OVERVIEW §15.1; ADR-0018
-- **Description:** Container memory caps must sum to approximately 2.3-2.4 GiB (reverse proxy `caddy`/`ferron` 64M, `stalwart` 384M, `forgejo` 384M, `sftpgo` 128M, `ente-museum` 192M, `ente-web` 96M, `postgres` 256M, `ntfy` 48M, `freshrss` 128M, `linkding` 192M, `syncthing` 192M, `blocky` 160M-256M measured in Phase 1; update proxy cap here if Ferron PoC requires more than 64M), leaving > 1.2 GiB for page cache and burst alongside ~350 MB for the OS. `bootstrap.sh` must configure a 2 GiB swapfile (`/swapfile`, `vm.swappiness=10`) and a weekly `podman image prune` timer to keep the 20 GB root volume clean.
+- **References:** SDS §3.1, §4.1; OVERVIEW §15.1; ADR-0018, ADR-0019
+- **Description:** Container memory caps must sum to approximately 2.0-2.1 GiB across 10 containers (`caddy` 64M, `stalwart` 384M, `forgejo` 384M, `ente-museum` 192M, `ente-web` 96M, `postgres` 256M, `ntfy` 48M, `freshrss` 128M, `linkding` 192M, `blocky` 160M-256M measured in Phase 1; removing SFTPGo and Syncthing per `ADR-0019` frees ~320 MB), leaving > 1.5 GiB for page cache and burst alongside ~350 MB for the OS. `bootstrap.sh` must configure a 2 GiB swapfile (`/swapfile`, `vm.swappiness=10`) and a weekly `podman image prune` timer to keep the 20 GB root volume clean.
 - **Acceptance Criteria:**
-  - `free -m` on the running host shows 2 GiB of active swap and at least 800 MB of available memory under steady-state load with all 12 containers running.
+  - `free -m` on the running host shows 2 GiB of active swap and at least 1,000 MB of available memory under steady-state load with all 10 containers running.
 ---
 
 ### 3.4 Backup and Disaster Recovery (`NFR-BKP`)
 
 #### `NFR-BKP-001`: Nightly Application-Consistent `rustic` Backup to S3 with Independent `restic` Verification
 - **Priority:** Must
-- **References:** SDS §5.1; ADR-0018
+- **References:** SDS §5.1; ADR-0018, ADR-0019
 - **Description:** Tool-neutral `backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`) and `backup.service` must run `/usr/local/sbin/backup-to-s3.sh` with `set -Eeuo pipefail`, a `systemd-inhibit --what=shutdown` lock preventing unattended-upgrades reboots from interrupting pruning, and an `EXIT` trap guaranteeing safe cleanup (and restarting any stopped unit if applicable). The backup job must:
   1. Never auto-run repository `init` (repository initialization is an explicit one-time deploy step).
-  2. Create application-consistent dumps in `/srv/_dumps` (`sqlite3 .backup` for Forgejo, ntfy, FreshRSS, Linkding, SFTPGo, and Syncthing 2.x; `podman exec postgres pg_dumpall | zstd`; Stalwart 1.x built-in online RocksDB checkpoint backup to `/srv/_dumps/stalwart` with zero mail downtime) and `fsync`.
+  2. Create application-consistent dumps in `/srv/_dumps` (`sqlite3 .backup` for Forgejo, ntfy, FreshRSS, and Linkding; `podman exec postgres pg_dumpall | zstd`; Stalwart 1.x built-in online RocksDB checkpoint backup to `/srv/_dumps/stalwart` with zero mail downtime) and `fsync`.
   3. Run pinned `rustic` (installed via `host/manifest/binaries.toml`) with TOML profile `/etc/rustic/vixygrey-server.toml` (referencing `/etc/vixygrey-server/secrets/restic.password`, `0600 root:root`, sourced from SSM `/vixygrey-server/restic/password`) to back up `/srv`, `/etc/wireguard`, `/etc/containers/systemd`, and `/etc/vixygrey-server` (excluding live SQLite/RocksDB/Postgres files and `/etc/vixygrey-server/secrets/*`) to `${bucketPrefix}-ec2-backups` using IMDSv2 instance-profile credentials (zero static S3 keys).
   4. Enforce retention via `rustic forget --prune` (`keep-daily = 7`, `keep-weekly = 4`, `keep-monthly = 6`).
   5. Keep `restic` installed from Ubuntu apt as an independent second implementation and execute `restic check --read-data-subset=5%` weekly against the repository written by `rustic`. A failure in either tool raises a high-priority alert.
@@ -455,30 +480,31 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 | `FR-INFRA-005` | Constant UserData + IMDSv2 agent tags + SSM bundle URI/SHA-256 (no AWS CLI) | §2.6, §2.7, §3.4 | ADR-0018 | `cdk diff` zero-replace test + `! command -v aws` |
 | `FR-INFRA-006` | Staging config support + `BedrockInvoke` IAM policy | §2.1, §5.4 | ADR-0004 | `cdk synth -c configFile=...` |
 | `FR-HOST-001` | Rust host agent (`vixygrey-agent`: bundle, strict render, facts, metrics, notify) | §3.1, §3.4 | ADR-0018 | Cargo unit tests + CI (`clippy`, `deny`, `audit`) + ARM64 boot |
-| `FR-STORAGE-001` | Four versioned primary S3 buckets (`bucketPrefix`) | §2.4 | ADR-0009 | CDK unit test + `aws s3api` checks |
+| `FR-STORAGE-001` | Three server-accessed primary S3 buckets (`bucketPrefix`) | §2.4 | ADR-0009, ADR-0019 | CDK unit test + `aws s3api` checks |
 | `FR-STORAGE-002` | CORS on `${bucketPrefix}-ente-photos` | §2.4 | — | `curl -X OPTIONS` preflight check |
-| `FR-STORAGE-003` | Cross-region photo replication to `us-east-2` | §2.4 | ADR-0012 | Upload replication & delete-marker test |
+| `FR-STORAGE-003` | Cross-region photo and drive replication to `us-east-2` | §2.4 | ADR-0012, ADR-0019 | Upload replication, delete-marker & `AccessDenied` tests |
+| `FR-STORAGE-004` | Client-encrypted direct drive bucket (`-drive`, Intelligent-Tiering) | §2.4 | ADR-0019 | CDK lifecycle/CRR test + zero instance-role access check |
+| `FR-STORAGE-005` | Cold archive bucket (`-archive`, Object Lock governance 1y, Deep Archive) | §2.4 | ADR-0019 | CDK Object Lock test + delete-denial check |
 | `FR-NET-001` | WireGuard `10.8.0.0/24` + `.secrets/clients/` profiles | §3.3, §5.3 | ADR-0001 | `wg show` + peer ping + un-masqueraded Caddy check |
 | `FR-NET-002` | `nftables` DNAT `forward`, uplink-only NAT, netavark coexistence | §3.2 | ADR-0007, ADR-0016 | External connect + `systemctl reload nftables` + `ss -tulnp` |
-| `FR-NET-003` | Split-horizon DNS on Blocky from canonical `serviceHostnames` | §4.2 | ADR-0016 | `dig @10.8.0.1` vs `dig @1.1.1.1` for all hostnames |
-| `FR-NET-004` | Reverse proxy (Caddy / gated Ferron PoC) TCP-only TLS & VPN-gated admin paths | §4.3, App. A | ADR-0016, ADR-0018 | Off-VPN (`404`, incl. spoofed XFF) vs On-VPN (`200`/`302`) |
+| `FR-NET-003` | Split-horizon DNS on Blocky from canonical `serviceHostnames` (9 names) | §4.2 | ADR-0016, ADR-0019 | `dig @10.8.0.1` vs `dig @1.1.1.1` for all hostnames |
+| `FR-NET-004` | Reverse proxy (Caddy; Ferron deferred) TCP-only TLS & VPN-gated admin paths | §4.3, App. A | ADR-0016, ADR-0018, ADR-0019 | Off-VPN (`404`, incl. spoofed XFF) vs On-VPN (`200`/`302`) |
 | `FR-SVC-001` | Forgejo rootless LTS + scoped deploy keys + branch protection | §4.4 | ADR-0007, ADR-0013..0015 | Deploy key clone/push + force-push rejection |
 | `FR-SVC-002` | Stalwart 1.x declarative plan + Route 53 DNS-01 + S3 + SES | §2.8, §4.6 | ADR-0002, ADR-0009 | External mail SPF/DKIM/DMARC + JMAP/DAV |
-| `FR-SVC-003` | SFTPGo on S3 via IMDSv2 | §4.7 | — | WebDAV upload + S3 object check |
 | `FR-SVC-004` | Ente (`ghcr.io/ente/*`, `ENTE_API_ORIGIN`, Postgres) on S3 | §4.8 | ADR-0003, ADR-0012 | Photo upload + CRR + public album check |
 | `FR-SVC-005` | ntfy 2.x declarative auth (`*:up*:write-only`) + `127.0.0.1:2586` | §4.5 | — | Anonymous `/up*` POST + loopback `/alerts` POST |
 | `FR-SVC-006` | FreshRSS (GReader API) + Linkding | §4.7 | — | GReader API auth + bookmark creation |
-| `FR-SVC-007` | Syncthing 2.x (SQLite) VPN-only static sync | §4.7 | — | Port bind check + peer folder sync |
 | `FR-SVC-008` | Desktop Bedrock via IAM Identity Center | §2.7, §5.4 | ADR-0004 | `aws bedrock` call via desktop SSO |
+| `FR-CLIENT-001` | Zero-knowledge `rclone crypt` desktop bisync, media mount, archive & Termux | §2.11, §4.9 | ADR-0013, ADR-0019 | Encrypted object inspection, bisync `--resync`, archive restore |
 | `NFR-SEC-001` | Zero secrets/metadata in Git; SSM `/vixygrey-server/*` `0600` | §2.5, §5.3 | — | CI `gitleaks` + `check-privacy.sh` + host stat |
-| `NFR-SEC-002` | Explicit S3 `Deny` + dual SSM path ARN grant | §2.7 | — | Version-delete denial + `get-parameters-by-path` |
+| `NFR-SEC-002` | Explicit S3 `Deny` + zero drive/archive access + dual SSM path ARN | §2.7 | ADR-0019 | Version-delete denial + `get-parameters-by-path` |
 | `NFR-SEC-003` | Hardened Podman Quadlets, digest pinning (Renovate), and `crun`/gated `youki` policy | §4.1 | ADR-0017, ADR-0018 | CI `quadlet -dryrun` + `podman inspect` + `T5.7` soak |
 | `NFR-SEC-004` | Stalwart Auto-ban + Forgejo SSH `nftables` rate limit | §3.2, §4.6 | — | Stalwart plan check + SSH burst test |
 | `NFR-SEC-005` | Pinned SHA-256 manifest (`host/manifest/binaries.toml`) fail-closed install | §3.5 | ADR-0018 | Checksum-mismatch fail-closed test + Renovate tracking |
+| `NFR-SEC-006` | Device IAM Identity Center (`DriveSync`/`ArchiveWrite`), phone fallback, crypt key escrow | §2.11, §4.9 | ADR-0013, ADR-0019 | Policy deny tests + escrow/lost-device runbooks |
 | `NFR-PRIV-001` | Journald 14d/256M cap + reverse proxy access logs off | §3.1, §4.3 | ADR-0018 | Journald config + proxy config validation |
-| `NFR-RES-001` | 2.3-2.4 GB container cap sum + 2 GB swap | §3.1, §4.1 | ADR-0018 | `podman stats` + `free -m` check |
-| `NFR-BKP-001` | Nightly online dumps + `rustic` TOML backup + weekly `restic check` + `backup.timer` | §5.1 | ADR-0018 | `backup-to-s3.sh` + `restic snapshots` + `restic check` |
-| `NFR-BKP-002` | RPO 24h / RTO <= 2h + alternating `rustic`/`restic` restore drills (`T5.6`) | §5.1 | ADR-0018 | Full bare-metal restore drill (both tools) |
+| `NFR-RES-001` | 2.0-2.1 GB container cap sum (10 containers) + 2 GB swap | §3.1, §4.1 | ADR-0018, ADR-0019 | `podman stats` + `free -m` check |
+| `NFR-BKP-001` | Nightly online dumps + `rustic` TOML backup + weekly `restic check` + `backup.timer` | §5.1 | ADR-0018, ADR-0019 | `backup-to-s3.sh` + `restic snapshots` + `restic check` |
 | `NFR-OPS-001` | `unattended-upgrades` (05:30 UTC) + Renovate PRs (no auto-update) | §3.1, §4.1 | ADR-0017 | Apt config + `podman-auto-update.timer` disabled |
 | `NFR-OPS-002` | CloudWatch alarms, DLM snapshots, `vixygrey-agent` ntfy/metric timers | §2.9, §5.2 | ADR-0018 | Alarm state + `OnFailure` trigger check |
 | `NFR-OPS-003` | Total cost, `UsageTypeGroup` egress, and Marketplace/AI Bedrock budgets | §2.10 | — | CDK budget assertion + AI budget verification |

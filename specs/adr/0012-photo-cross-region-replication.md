@@ -27,3 +27,12 @@ Photos may exist nowhere else. Versioning protects against deletes and overwrite
 - Roughly doubles photo storage cost (about $3–4/month at 150 GB) plus a per-GB replication transfer fee.
 - `cdk deploy --all` deploys two stacks.
 - Restoring from the replica is a manual, documented procedure.
+
+## Outcome
+
+### 2026-12-11: Replica Stack Scope Extension (ADR-0019)
+
+Per [ADR-0019](0019-file-storage-rclone-s3.md), the `us-east-2` replica stack (`VixygreyServerReplicaStack`) now hosts **two** cross-region replica buckets using this same pattern (versioned, SSE-S3, `RETAIN`, 90-day noncurrent expiration, delete-marker replication off, inaccessible to the EC2 instance role and device permission sets):
+
+1. `<bucket-prefix>-ente-photos-replica` (Ente encrypted photo objects)
+2. `<bucket-prefix>-drive-replica` (client-encrypted `rclone crypt` drive objects, stored as `INTELLIGENT_TIERING`)
