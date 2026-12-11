@@ -46,6 +46,6 @@
   "createStalwartIamUsers": false,
   "dmarcPolicy": "none",
   "enableMailDnsRecords": true,
-  "agentUrl": "https://github.com/vixygrey/vixygrey-server-setup/releases/download/agent-v0.1.0/vixygrey-agent-aarch64-unknown-linux-musl",
-  "agentSha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  "amiId": "ami-0123456789abcdef0",
+  "githubRepo": "vixygrey/vixygrey-server-setup"
 }

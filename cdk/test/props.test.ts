@@ -28,11 +28,13 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.vpnPeers).toHaveLength(3);
     expect(cfg.dmarcPolicy).toBe('none');
     expect(cfg.enableMailDnsRecords).toBe(true);
+    expect(cfg.amiId).toBe('ami-0123456789abcdef0');
+    expect(cfg.githubRepo).toBe('vixygrey/vixygrey-server-setup');
+    expect(cfg.existingGithubOidcProviderArn).toBeUndefined();
     expect(cfg.createEnteS3IamUser).toBe(false);
     expect(cfg.createStalwartIamUsers).toBe(false);
     expect(cfg.ssoInstanceArn).toBeUndefined();
   });
-
   test('supports alternate staging config path via configFile argument', () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vixygrey-cdk-test-'));
     try {
@@ -66,6 +68,7 @@ describe('SelfhostConfig loading and validation', () => {
     delete raw.createStalwartIamUsers;
     delete raw.dmarcPolicy;
     delete raw.enableMailDnsRecords;
+    delete raw.githubRepo;
 
     const cfg = validateConfig(raw);
     expect(cfg.monthlyCostBudgetUsd).toBe(50);
@@ -74,8 +77,8 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.createStalwartIamUsers).toBe(false);
     expect(cfg.dmarcPolicy).toBe('none');
     expect(cfg.enableMailDnsRecords).toBe(true);
+    expect(cfg.githubRepo).toBe('vixygrey/vixygrey-server-setup');
   });
-
   test('rejects missing or malformed config files', () => {
     expect(() => loadConfig('nonexistent-config.json')).toThrow(ConfigValidationError);
 
@@ -201,11 +204,17 @@ describe('SelfhostConfig loading and validation', () => {
     expect(() => validateConfig({ ...loadExampleRaw(), ssoInstanceArn: 'arn:aws:iam::123:root' })).toThrow(
       ConfigValidationError,
     );
-    expect(() =>
-      validateConfig({ ...loadExampleRaw(), agentUrl: 'http://insecure.example.com/agent' }),
-    ).toThrow(ConfigValidationError);
-    expect(() => validateConfig({ ...loadExampleRaw(), agentSha256: 'not-a-sha256' })).toThrow(
+    expect(() => validateConfig({ ...loadExampleRaw(), amiId: 'not-an-ami' })).toThrow(
       ConfigValidationError,
     );
+    expect(() => validateConfig({ ...loadExampleRaw(), githubRepo: 'invalid-repo-format' })).toThrow(
+      ConfigValidationError,
+    );
+    expect(() =>
+      validateConfig({
+        ...loadExampleRaw(),
+        existingGithubOidcProviderArn: 'arn:aws:iam::123456789012:oidc-provider/wrong.example.com',
+      }),
+    ).toThrow(ConfigValidationError);
   });
 });
