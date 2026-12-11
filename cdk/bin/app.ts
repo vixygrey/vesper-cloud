@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import * as cdk from 'aws-cdk-lib';
 import { loadConfig, PROJECT_NAME } from '../lib/props';
+import { SelfhostStack } from '../lib/selfhost-stack';
 
 const app = new cdk.App();
 
@@ -15,11 +16,12 @@ const replicaStack = new cdk.Stack(app, 'VixygreyServerReplicaStack', {
   description: 'Cross-region S3 photo replica stack for vixygrey-server',
 });
 
-const mainStack = new cdk.Stack(app, 'VixygreyServerStack', {
+const mainStack = new SelfhostStack(app, 'VixygreyServerStack', {
   env: {
     account: config.accountId,
     region: config.awsRegion,
   },
+  config,
   description: 'Primary AWS infrastructure stack for vixygrey-server',
 });
 

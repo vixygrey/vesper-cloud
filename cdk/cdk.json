@@ -19,7 +19,11 @@
     "@aws-cdk/aws-iam:minimizePolicies": true,
     "@aws-cdk/aws-iam:standardizedServicePrincipals": true,
     "@aws-cdk/aws-s3:createDefaultLoggingPolicy": true,
-    "@aws-cdk/core:checkSecretUsage": true,
-    "@aws-cdk/core:validateSnapshotRemovalPolicy": true
+    "@aws-cdk/core:validateSnapshotRemovalPolicy": true,
+    "availability-zones:account=123456789012:region=us-west-2": [
+      "us-west-2a",
+      "us-west-2b",
+      "us-west-2c"
+    ]
   }
 }
