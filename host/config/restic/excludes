@@ -1,0 +1,13 @@
+# Restic exclude patterns (SDS §5.1)
+# Live databases are excluded here and captured consistently via /srv/_dumps/ instead.
+/srv/forgejo/data/forgejo.db*
+/srv/ntfy/*.db*
+/srv/sftpgo/*.db*
+/srv/linkding/*.sqlite3*
+/srv/freshrss/**/*.sqlite*
+/srv/syncthing/**/*.db*
+/srv/ente/postgres/*
+/srv/stalwart/data/*
+
+# Re-rendered from AWS SSM Parameter Store on bootstrap; keep plaintext secrets out of backups.
+/etc/vixygrey-server/secrets/*

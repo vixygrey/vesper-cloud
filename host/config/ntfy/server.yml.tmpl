@@ -1,0 +1,20 @@
+# ntfy 2.x declarative configuration (FR-SVC-005, SDS §4.5)
+# Rendered by host/bootstrap.sh into 0600 /etc/vixygrey-server/secrets/ntfy-server.yml
+
+base-url: "https://ntfy.${DOMAIN_NAME}"
+listen-http: ":80"
+behind-proxy: true
+cache-file: "/var/lib/ntfy/cache.db"
+auth-file: "/var/lib/ntfy/user.db"
+auth-default-access: "deny-all"
+auth-users:
+  - "admin:${NTFY_ADMIN_PASSWORD_HASH}:admin"
+  - "server:${NTFY_SERVER_PASSWORD_HASH}:user"
+auth-access:
+  - "*:up*:write-only"
+  - "server:alerts:wo"
+auth-tokens:
+  - "server:${NTFY_SERVER_TOKEN}:host-alerts"
+enable-login: true
+enable-signup: false
+log-level: "warn"

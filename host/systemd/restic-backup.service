@@ -1,0 +1,11 @@
+[Unit]
+Description=Nightly encrypted restic backup to S3
+After=network-online.target ntfy.service
+Wants=network-online.target
+OnFailure=notify-ntfy@%n.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemd-inhibit --what=shutdown --who=restic-backup --why="Nightly S3 backup in progress" /usr/local/sbin/backup-to-s3.sh
+Nice=10
+IOSchedulingClass=idle

@@ -1,0 +1,9 @@
+[Unit]
+Description=Send high-priority ntfy alert when systemd unit %i fails
+After=network-online.target ntfy.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/vixygrey-server/host.env
+EnvironmentFile=/etc/vixygrey-server/secrets/ntfy-alert.env
+ExecStart=/usr/bin/curl -fsS --max-time 10 -H "Authorization: Bearer ${NTFY_TOKEN}" -H "Title: Unit Failed: %i" -H "Priority: high" -d "Systemd unit %i entered failed state on ${DOMAIN_NAME}." http://127.0.0.1:2586/alerts
