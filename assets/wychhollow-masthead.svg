@@ -1,0 +1,90 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" role="img" aria-labelledby="title">
+  <title id="title">Wychhollow. A hidden hollow for mail, photos, git, and DNS.</title>
+  <defs>
+    <pattern id="paper" width="8" height="8" patternUnits="userSpaceOnUse">
+      <path d="M0 8 8 0" stroke="#33213a" stroke-width=".6"/>
+    </pattern>
+    <radialGradient id="mist" cx="640" cy="250" r="420" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3a2742" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#1d1322" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow">
+      <stop offset="0" stop-color="#f4cf96" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#f4cf96" stop-opacity="0"/>
+    </radialGradient>
+    <g id="cap">
+      <path d="M-15 0C-15-15-8-22 0-22S15-15 15 0Z" fill="#f1afc7"/>
+      <path d="M-15 0H15" stroke="#211427" stroke-width="1.2"/>
+      <path d="M-4 0-5 15H5L4 0Z" fill="#f3d9eb"/>
+      <circle cx="-6" cy="-12" r="2.2" fill="#f3d9eb"/>
+      <circle cx="5" cy="-15" r="1.6" fill="#f3d9eb"/>
+      <circle cx="8" cy="-7" r="1.4" fill="#f3d9eb"/>
+    </g>
+    <g id="wisp">
+      <circle r="12" fill="url(#glow)"/>
+      <circle r="2.2" fill="#f4cf96"/>
+    </g>
+    <g id="bough" fill="none" stroke="#bd92c6" stroke-linecap="round" stroke-linejoin="round">
+      <!-- roots -->
+      <path d="M-318 104c-14-1-26 3-37 11m37-11c-12-8-27-10-40-6m40 6c-8 3-14 9-17 16" stroke-width="1.6"/>
+      <!-- gnarled limb -->
+      <path d="M-318 104C-282 96-262 116-226 106S-170 66-134 74S-86 56-76 18" stroke-width="3.4"/>
+      <path d="M-300 102C-272 99-258 113-228 104S-172 68-138 72" stroke-width="1" stroke-opacity=".55" transform="translate(0 -4)"/>
+      <!-- twisting twigs -->
+      <path d="M-264 106c-8-22-4-44 10-58c8-8 6-19-4-20c-7 0-10 7-6 12" stroke-width="2"/>
+      <path d="M-226 106c6-20 22-34 38-42" stroke-width="1.8"/>
+      <path d="M-182 80c-12-20-10-44 4-58c9-9 25-7 27 5c1 9-9 14-15 7" stroke-width="2"/>
+      <path d="M-134 74c-4-16-16-26-30-30" stroke-width="1.6"/>
+      <path d="M-104 52c10-14 10-30 2-42c-6-8-16-6-16 2" stroke-width="1.6"/>
+      <!-- thorny snags -->
+      <path d="M-290 103l-7-11m43-25 10-6m-6 33-9 9m48-48-10-6m30-12 9-8m-44 79 6 9m62-30 3-12m20 1 8 8m-60-74-10-3" stroke-width="1.2"/>
+      <!-- clustered mushrooms at the root -->
+      <use href="#cap" transform="translate(-300 98) scale(.62)"/>
+      <use href="#cap" transform="translate(-280 104) scale(.42)"/>
+      <use href="#cap" transform="translate(-246 106) scale(.5)"/>
+      <!-- hanging wisp -->
+      <path d="M-188 64v22" stroke-width=".8" stroke-dasharray="1 3"/>
+      <use href="#wisp" transform="translate(-188 92)"/>
+    </g>
+  </defs>
+
+  <rect width="1280" height="640" fill="#1d1322"/>
+  <rect width="1280" height="640" fill="url(#paper)"/>
+  <rect width="1280" height="640" fill="url(#mist)"/>
+  <rect x="30" y="30" width="1220" height="580" rx="15" fill="none" stroke="#946d9b" stroke-width="2"/>
+  <rect x="40" y="40" width="1200" height="560" rx="10" fill="none" stroke="#523655"/>
+
+  <!-- distant wisps -->
+  <use href="#wisp" transform="translate(212 168) scale(.7)"/>
+  <use href="#wisp" transform="translate(1080 140) scale(.6)"/>
+  <use href="#wisp" transform="translate(1004 312) scale(.5)"/>
+  <use href="#wisp" transform="translate(290 330) scale(.45)"/>
+
+  <g transform="translate(640 220)">
+    <use href="#bough"/>
+    <use href="#bough" transform="scale(-.92 .9) translate(-4 -8)"/>
+
+    <!-- bat over the medallion -->
+    <g transform="translate(0 -108) scale(1.45) translate(0 104)"><path d="M0-104c-4-6-12-9-22-8c5 3 7 7 6 11c-4-2-9-2-13 1c6 1 10 5 11 10c3-3 9-6 13-5l5-7l5 7c4-1 10 2 13 5c1-5 5-9 11-10c-4-3-9-3-13-1c-1-4 1-8 6-11c-10-1-18 2-22 8Z" fill="#d5a2dc"/>
+    <path d="M-3-106l1-5 1 3 1-3 1 5" fill="#d5a2dc"/></g>
+
+    <!-- medallion with the mushroom -->
+    <circle r="58" fill="#29192e" stroke="#d5a2dc" stroke-width="2"/>
+    <circle r="50" fill="none" stroke="#946d9b" stroke-dasharray="1 4" stroke-width="1.5"/>
+    <g transform="translate(0 14) scale(1.75)">
+      <path d="M-15 0C-15-15-8-22 0-22S15-15 15 0Z" fill="#f1afc7"/>
+      <path d="M-13 0c3 2 7 3 13 3s10-1 13-3" fill="none" stroke="#d5a2dc" stroke-width=".8"/>
+      <path d="M-4 2-5 15H5L4 2Z" fill="#f3d9eb"/>
+      <circle cx="-6" cy="-12" r="2.2" fill="#29192e"/>
+      <circle cx="5" cy="-15" r="1.6" fill="#29192e"/>
+      <circle cx="8" cy="-7" r="1.4" fill="#29192e"/>
+      <path d="M-12 15h24" stroke="#946d9b" stroke-width=".9"/>
+    </g>
+    <path d="M-151 39h-12m298-32h12" fill="none" stroke="#d5a2dc" stroke-width="1.5"/>
+  </g>
+
+  <text x="640" y="430" text-anchor="middle" fill="#f3d9eb" font-family="Noto Serif, Noto Serif CJK SC, Georgia, serif" font-size="104" letter-spacing="2">Wychhollow</text>
+  <path d="M407 461h216l17-6 17 6h216" fill="none" stroke="#bd92c6" stroke-width="1.5"/>
+  <text x="640" y="515" text-anchor="middle" fill="#e5bbdf" font-family="Noto Serif, Noto Serif CJK SC, Georgia, serif" font-size="31" letter-spacing="1">A hidden hollow for mail, photos, git, and DNS.</text>
+  <path d="m640 549 5 7-5 7-5-7Z" fill="#f1afc7"/>
+</svg>
