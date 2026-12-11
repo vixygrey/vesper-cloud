@@ -17,7 +17,7 @@
 1. Assign your desktop IAM Identity Center user the **`ArchiveWrite`** permission set (`clients/desktop/archive-write-permission-set.json` for separate-account Identity Center).
 2. Sign in on the desktop (phone never gets archive access):
    ```bash
-   aws sso login --profile vixygrey-archive
+   aws sso login --profile vesper-archive
    ```
 3. Verify `[archive-s3]` and `[archive-crypt]` in `~/.config/rclone/rclone.conf` (mode `0600`) use an **independent** password + salt from `drive-crypt` ([crypt-key-escrow.md](./crypt-key-escrow.md)).
 

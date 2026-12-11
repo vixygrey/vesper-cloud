@@ -5,10 +5,10 @@
   ...
 }:
 let
-  uplink = config.yozakura.network.uplinkInterface;
+  uplink = config.vesperine.network.uplinkInterface;
 in
 {
-  options.yozakura.network.uplinkInterface = lib.mkOption {
+  options.vesperine.network.uplinkInterface = lib.mkOption {
     type = lib.types.str;
     default = "ens5";
     description = "Primary EC2 uplink network interface name (e.g. ens5 on AWS Nitro instances).";
@@ -19,7 +19,7 @@ in
     networking.firewall.enable = false;
     networking.nftables = {
       enable = true;
-      tables.yozakura = {
+      tables.vesperine = {
         family = "inet";
         content = ''
           chain input {

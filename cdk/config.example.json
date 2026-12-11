@@ -1,7 +1,7 @@
 {
   "accountId": "123456789012",
   "domainName": "example.com",
-  "bucketPrefix": "vg-000000",
+  "bucketPrefix": "vc-000000",
   "awsRegion": "us-west-2",
   "sesRegion": "us-west-2",
   "replicaRegion": "us-east-2",
@@ -26,17 +26,17 @@
     {
       "name": "phone",
       "address": "10.8.0.2/32",
-      "publicKeySsmPath": "/vixygrey-server/secrets/wireguard/peer_phone_pubkey"
+      "publicKeySsmPath": "/vesper-cloud/secrets/wireguard/peer_phone_pubkey"
     },
     {
       "name": "desktop",
       "address": "10.8.0.3/32",
-      "publicKeySsmPath": "/vixygrey-server/secrets/wireguard/peer_desktop_pubkey"
+      "publicKeySsmPath": "/vesper-cloud/secrets/wireguard/peer_desktop_pubkey"
     },
     {
       "name": "spare",
       "address": "10.8.0.4/32",
-      "publicKeySsmPath": "/vixygrey-server/secrets/wireguard/peer_spare_pubkey"
+      "publicKeySsmPath": "/vesper-cloud/secrets/wireguard/peer_spare_pubkey"
     }
   ],
   "createEnteS3IamUser": false,
@@ -45,5 +45,5 @@
   "dmarcPolicy": "none",
   "enableMailDnsRecords": true,
   "amiId": "ami-0123456789abcdef0",
-  "githubRepo": "vixygrey/vixygrey-server-setup"
+  "githubRepo": "vixygrey/vesper-cloud"
 }

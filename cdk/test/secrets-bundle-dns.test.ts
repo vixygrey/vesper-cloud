@@ -7,7 +7,7 @@ function synthWithOverrides(overrides: Partial<SelfhostConfig> = {}): Template {
   const app = createTestApp();
   const base = loadConfig('config.example.json');
   const config: SelfhostConfig = { ...base, ...overrides };
-  const stack = new SelfhostStack(app, 'VixygreyServerStack', {
+  const stack = new SelfhostStack(app, 'VesperCloudStack', {
     env: { account: config.accountId, region: config.awsRegion },
     config,
   });
@@ -22,7 +22,7 @@ describe('SecretsConstruct and DnsMailConstruct', () => {
     template.resourceCountIs('AWS::IAM::AccessKey', 0);
 
     template.hasResourceProperties('AWS::IAM::User', {
-      UserName: 'vixygrey-server-ses-smtp-relay',
+      UserName: 'vesper-cloud-ses-smtp-relay',
     });
 
     template.hasResourceProperties('AWS::IAM::Policy', {
@@ -46,9 +46,9 @@ describe('SecretsConstruct and DnsMailConstruct', () => {
 
     template.resourceCountIs('AWS::IAM::User', 4);
     template.resourceCountIs('AWS::IAM::AccessKey', 0);
-    template.hasResourceProperties('AWS::IAM::User', { UserName: 'vixygrey-server-ente-s3' });
-    template.hasResourceProperties('AWS::IAM::User', { UserName: 'vixygrey-server-stalwart-s3' });
-    template.hasResourceProperties('AWS::IAM::User', { UserName: 'vixygrey-server-stalwart-acme' });
+    template.hasResourceProperties('AWS::IAM::User', { UserName: 'vesper-cloud-ente-s3' });
+    template.hasResourceProperties('AWS::IAM::User', { UserName: 'vesper-cloud-stalwart-s3' });
+    template.hasResourceProperties('AWS::IAM::User', { UserName: 'vesper-cloud-stalwart-acme' });
 
     // Verify Route 53 ACME DNS-01 fallback user is condition-restricted to _acme-challenge.* TXT
     template.hasResourceProperties('AWS::IAM::Policy', {
@@ -90,7 +90,7 @@ describe('SecretsConstruct and DnsMailConstruct', () => {
     template.resourceCountIs('AWS::IAM::User', 2);
     template.resourceCountIs('AWS::IAM::AccessKey', 0);
     template.hasResourceProperties('AWS::IAM::User', {
-      UserName: 'vixygrey-server-phone-drive',
+      UserName: 'vesper-cloud-phone-drive',
     });
 
     const policies = template.findResources('AWS::IAM::Policy', {

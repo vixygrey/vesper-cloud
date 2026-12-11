@@ -1,6 +1,6 @@
 # ADR-0020: NixOS host configured by a flake; AWS CDK for AWS resources; pull-based deploys from a CI-built binary cache
 
-- **Status:** Accepted *(amended by [ADR-0021](0021-services-vpn-only-and-theme.md): resolves all pending service choices to 100% native NixOS modules (`soft-serve`, `Miniflux`, `Atuin`, API-only `Ente`; zero OCI containers), removes public TCP `22`/`80`, names host & Rust host binary `yozakura`, and adds Dracula-Sakura theme input)*
+- **Status:** Accepted *(amended by [ADR-0021](0021-services-vpn-only-and-theme.md): resolves all pending service choices to 100% native NixOS modules (`soft-serve`, `Miniflux`, `Atuin`, API-only `Ente`; zero OCI containers), removes public TCP `22`/`80`, names host & Rust host binary `vesperine`, and adds Dracula-Sakura theme input)*
 - **Date:** 2026-12-11
 - **Decision ID:** -
 - **Related:** ADR-0002, ADR-0003, ADR-0004, ADR-0007, ADR-0008, ADR-0009, ADR-0012, ADR-0016, ADR-0017, ADR-0018 *(amended)*, ADR-0019 *(unchanged)*; `FR-HOST-001`, `FR-HOST-002`, `FR-HOST-003`, `NFR-SEC-003`, `NFR-SEC-007`, `NFR-SEC-008`, `NFR-BKP-001`, `NFR-OPS-001`; SDS §2.6-2.7, §2.12, §3, §4, §5; OVERVIEW P3, §3, §4.3, §6, §10-§11, §16, §17; `AGENTS.md`
@@ -32,12 +32,12 @@ Note on numbering: `ADR-0017` (digest-pinned container updates), `ADR-0018` (Rus
 The 4 GiB EC2 host **never evaluates or builds** its own NixOS configuration:
 1. On merge to `main`, an `ubuntu-24.04-arm` (or ARM64 Nix) CI runner runs `nix fmt -- --check`, `statix check`, `deadnix`, `nix flake check`, and builds `.#nixosConfigurations.server.config.system.build.toplevel`.
 2. CI signs the closure with the binary cache private key (GitHub Actions secret; matching public key baked into `nix.settings.trusted-public-keys`) and pushes it with `nix copy` to `s3://<bucket-prefix>-nix-cache?region=us-west-2`.
-3. CI assumes the CDK-provisioned GitHub OIDC role (trust policy restricted strictly to `repo:vixygrey/vixygrey-server-setup:ref:refs/heads/main`), writes the store path to SSM `/vixygrey-server/deploy/system-path` (`String`), and invokes `ssm:SendCommand` using custom document `Selfhost-Switch` targeting instances tagged `selfhost=server`.
-4. `Selfhost-Switch` on the host reads `/vixygrey-server/deploy/system-path`, runs `nix-store --realise <path>` from the S3 binary cache via the instance profile, sets `/nix/var/nix/profiles/system`, executes `<path>/bin/switch-to-configuration switch`, and reports success or failure to ntfy `/alerts`.
+3. CI assumes the CDK-provisioned GitHub OIDC role (trust policy restricted strictly to `repo:vixygrey/vesper-cloud:ref:refs/heads/main`), writes the store path to SSM `/vesper-cloud/deploy/system-path` (`String`), and invokes `ssm:SendCommand` using custom document `Selfhost-Switch` targeting instances tagged `selfhost=server`.
+4. `Selfhost-Switch` on the host reads `/vesper-cloud/deploy/system-path`, runs `nix-store --realise <path>` from the S3 binary cache via the instance profile, sets `/nix/var/nix/profiles/system`, executes `<path>/bin/switch-to-configuration switch`, and reports success or failure to ntfy `/alerts`.
 5. `system.autoUpgrade` is disabled. Weekly scheduled CI opens a `flake.lock` bump PR (urgent security advisories trigger an immediate PR). Kernel updates trigger a scheduled reboot in the post-backup reboot window (`05:30 UTC`) only when `/run/booted-system/kernel` differs from `/run/current-system/kernel`. Rollback runs a documented SSM command switching to the prior profile generation.
 
 ### 4. Secrets Delivery (Zero Secrets in `/nix/store`, `NFR-SEC-008`)
-- AWS SSM Parameter Store (`/vixygrey-server/*`, dual-ARN grant on `parameter/vixygrey-server` and `parameter/vixygrey-server/*`) remains the sole secret store. No secrets (not even encrypted `sops-nix` or `agenix` files) are committed to this public repository.
+- AWS SSM Parameter Store (`/vesper-cloud/*`, dual-ARN grant on `parameter/vesper-cloud` and `parameter/vesper-cloud/*`) remains the sole secret store. No secrets (not even encrypted `sops-nix` or `agenix` files) are committed to this public repository.
 - `selfhost-secrets.service` (oneshot ordered before every secret-consuming unit) fetches decrypted parameters recursively via `GetParametersByPath` and writes each secret to `/run/secrets/<name>` on **tmpfs** with mode `0400` owned by the consuming service user.
 - Services consume secrets strictly via `*File` options (`passwordFile`, etc.), systemd `LoadCredential=`, or `EnvironmentFile=` pointing into `/run/secrets`. Secret values never enter `/nix/store` (which is world-readable).
 - Initial implementation uses a small script with `pkgs.awscli2`; optional replacement with a minimal Rust secret-fetcher packaged in `nix/pkgs/` remains available.

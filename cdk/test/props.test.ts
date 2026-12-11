@@ -19,7 +19,7 @@ describe('SelfhostConfig loading and validation', () => {
     const cfg = loadConfig('config.example.json');
     expect(cfg.accountId).toBe('123456789012');
     expect(cfg.domainName).toBe('example.com');
-    expect(cfg.bucketPrefix).toBe('vg-000000');
+    expect(cfg.bucketPrefix).toBe('vc-000000');
     expect(cfg.awsRegion).toBe('us-west-2');
     expect(cfg.replicaRegion).toBe('us-east-2');
     expect(cfg.serviceHostnames).toContainEqual({ name: 'mail', exposure: 'public' });
@@ -29,7 +29,7 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.dmarcPolicy).toBe('none');
     expect(cfg.enableMailDnsRecords).toBe(true);
     expect(cfg.amiId).toBe('ami-0123456789abcdef0');
-    expect(cfg.githubRepo).toBe('vixygrey/vixygrey-server-setup');
+    expect(cfg.githubRepo).toBe('vixygrey/vesper-cloud');
     expect(cfg.existingGithubOidcProviderArn).toBeUndefined();
     expect(cfg.createEnteS3IamUser).toBe(false);
     expect(cfg.createStalwartIamUsers).toBe(false);
@@ -37,12 +37,12 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.ssoInstanceArn).toBeUndefined();
   });
   test('supports alternate staging config path via configFile argument', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vixygrey-cdk-test-'));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vesper-cdk-test-'));
     try {
       const staging = {
         ...loadExampleRaw(),
         domainName: 'staging.example.com',
-        bucketPrefix: 'vg-stage1',
+        bucketPrefix: 'vc-stage1',
         ssoInstanceArn: 'arn:aws:sso:::instance/ssoins-1234567890abcdef',
         dmarcPolicy: 'quarantine',
         enableMailDnsRecords: true,
@@ -52,7 +52,7 @@ describe('SelfhostConfig loading and validation', () => {
 
       const cfg = loadConfig('config.staging.json', tmpDir);
       expect(cfg.domainName).toBe('staging.example.com');
-      expect(cfg.bucketPrefix).toBe('vg-stage1');
+      expect(cfg.bucketPrefix).toBe('vc-stage1');
       expect(cfg.ssoInstanceArn).toBe('arn:aws:sso:::instance/ssoins-1234567890abcdef');
       expect(cfg.dmarcPolicy).toBe('quarantine');
       expect(cfg.enableMailDnsRecords).toBe(true);
@@ -78,12 +78,12 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.createStalwartIamUsers).toBe(false);
     expect(cfg.createPhoneDriveIamUser).toBe(false);
     expect(cfg.dmarcPolicy).toBe('none');
-    expect(cfg.githubRepo).toBe('vixygrey/vixygrey-server-setup');
+    expect(cfg.githubRepo).toBe('vixygrey/vesper-cloud');
   });
   test('rejects missing or malformed config files', () => {
     expect(() => loadConfig('nonexistent-config.json')).toThrow(ConfigValidationError);
 
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vixygrey-cdk-badjson-'));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vesper-cdk-badjson-'));
     try {
       const badPath = path.join(tmpDir, 'bad.json');
       fs.writeFileSync(badPath, '{ not valid json');
@@ -193,7 +193,7 @@ describe('SelfhostConfig loading and validation', () => {
           {
             name: 'server-collision',
             address: '10.8.0.1/32',
-            publicKeySsmPath: '/vixygrey-server/secrets/wireguard/peer_x',
+            publicKeySsmPath: '/vesper-cloud/secrets/wireguard/peer_x',
           },
         ],
       }),
@@ -210,7 +210,7 @@ describe('SelfhostConfig loading and validation', () => {
           },
         ],
       }),
-    ).toThrow(/must start with "\/vixygrey-server\/secrets\/wireguard\/"/);
+    ).toThrow(/must start with "\/vesper-cloud\/secrets\/wireguard\/"/);
 
     expect(() =>
       validateConfig({
@@ -219,12 +219,12 @@ describe('SelfhostConfig loading and validation', () => {
           {
             name: 'phone',
             address: '10.8.0.2/32',
-            publicKeySsmPath: '/vixygrey-server/secrets/wireguard/peer_phone',
+            publicKeySsmPath: '/vesper-cloud/secrets/wireguard/peer_phone',
           },
           {
             name: 'desktop',
             address: '10.8.0.2/32',
-            publicKeySsmPath: '/vixygrey-server/secrets/wireguard/peer_desktop',
+            publicKeySsmPath: '/vesper-cloud/secrets/wireguard/peer_desktop',
           },
         ],
       }),

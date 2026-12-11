@@ -1,14 +1,14 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-export const PROJECT_NAME = 'vixygrey-server';
-export const HOST_NAME = 'yozakura';
+export const PROJECT_NAME = 'vesper-cloud';
+export const HOST_NAME = 'vesperine';
 export const SSM_PREFIX = `/${PROJECT_NAME}`;
 export const SSM_SECRETS_PREFIX = `${SSM_PREFIX}/secrets`;
 export const SSM_DEPLOY_PREFIX = `${SSM_PREFIX}/deploy`;
 export const SSM_DEPLOY_SYSTEM_PATH_PARAM = `${SSM_DEPLOY_PREFIX}/system-path`;
-export const CLOUDWATCH_NAMESPACE = 'VixygreyServer';
-export const DEFAULT_GITHUB_REPO = 'vixygrey/vixygrey-server-setup';
+export const CLOUDWATCH_NAMESPACE = 'VesperCloud';
+export const DEFAULT_GITHUB_REPO = 'vixygrey/vesper-cloud';
 export type DmarcPolicy = 'none' | 'quarantine' | 'reject';
 export type HostnameExposure = 'public' | 'vpn';
 
@@ -49,7 +49,7 @@ export interface SelfhostConfig {
 
 export class ConfigValidationError extends Error {
   constructor(message: string) {
-    super(`Invalid vixygrey-server config: ${message}`);
+    super(`Invalid vesper-cloud config: ${message}`);
     this.name = 'ConfigValidationError';
   }
 }

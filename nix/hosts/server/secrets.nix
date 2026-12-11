@@ -13,10 +13,10 @@
     ];
   };
 
-  # Materializes SSM /vixygrey-server/secrets/* (isolated from CI-writable /vixygrey-server/deploy/*)
+  # Materializes SSM /vesper-cloud/secrets/* (isolated from CI-writable /vesper-cloud/deploy/*)
   # onto tmpfs /run/secrets with atomic mode 0400 and pinned service UID ownership (ADR-0021).
   systemd.services.selfhost-secrets = {
-    description = "Materialize SSM /vixygrey-server/secrets/* onto tmpfs /run/secrets via yozakura";
+    description = "Materialize SSM /vesper-cloud/secrets/* onto tmpfs /run/secrets via vesperine";
     wantedBy = [ "multi-user.target" ];
     after = [
       "network-online.target"
@@ -29,7 +29,7 @@
       Type = "oneshot";
       RemainAfterExit = true;
       UMask = "0077";
-      ExecStart = "${pkgs.yozakura}/bin/yozakura secrets --prefix /vixygrey-server/secrets --output-dir /run/secrets";
+      ExecStart = "${pkgs.vesperine}/bin/vesperine secrets --prefix /vesper-cloud/secrets --output-dir /run/secrets";
     };
   };
 }

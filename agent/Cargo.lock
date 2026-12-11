@@ -2207,6 +2207,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "vesperine"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "aws-config",
+ "aws-sdk-cloudwatch",
+ "aws-sdk-costexplorer",
+ "aws-sdk-ssm",
+ "clap",
+ "libc",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "zeroize",
+]
+
+[[package]]
 name = "vsimd"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2447,25 +2466,6 @@ dependencies = [
  "quote",
  "syn 3.0.10",
  "synstructure",
-]
-
-[[package]]
-name = "yozakura"
-version = "0.2.0"
-dependencies = [
- "anyhow",
- "aws-config",
- "aws-sdk-cloudwatch",
- "aws-sdk-costexplorer",
- "aws-sdk-ssm",
- "clap",
- "libc",
- "reqwest",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "zeroize",
 ]
 
 [[package]]

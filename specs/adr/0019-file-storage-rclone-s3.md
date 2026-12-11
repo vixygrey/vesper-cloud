@@ -22,7 +22,7 @@ Note on numbering: `ADR-0017` (digest-pinned updates via Renovate) and `ADR-0018
 
 ### 1. Remove SFTPGo and Syncthing completely
 - Remove SFTPGo and Syncthing from the EC2 host (Quadlet units, `files.<domain>` reverse proxy site and DNS/Blocky entry, `10.8.0.1:8384`/`22000` publish rules, SQLite dump entries, `/srv/{sftpgo,syncthing}`, SFTPGo SSM secrets and Stalwart app account).
-- Remove drive bucket read/write/list/deny permissions from `EC2-VixygreyServer-Role`. The EC2 host holds zero access to either the drive or archive buckets.
+- Remove drive bucket read/write/list/deny permissions from `EC2-VesperCloud-Role`. The EC2 host holds zero access to either the drive or archive buckets.
 - Update `ADR-0018` Criterion 4 (Ferron PoC) to drop SFTPGo uploads while retaining Ente uploads.
 
 ### 2. Provision direct-to-S3 Drive, Drive Replica, and Object-Lock Archive buckets
@@ -48,7 +48,7 @@ Note on numbering: `ADR-0017` (digest-pinned updates via Renovate) and `ADR-0018
   - Verified against `rclone v1.76.1` (AWS SDK for Go v2): setting `env_auth = true` and `profile = <sso-profile>` reads IAM Identity Center SSO profiles natively from `~/.aws/config` (with `aws configure export-credentials` documented as a fallback if needed).
 - **Phone (Termux + rclone, aligned with `ADR-0013`):**
   - **Preferred:** IAM Identity Center device-code login (`aws sso login --use-device-code`) with `DriveSync`.
-  - **Documented fallback:** Dedicated IAM user `vixygrey-server-phone-drive` scoped strictly to the `DriveSync` policy (no archive access, no replica access). Access key stored only in the phone's secret manager entry, rotated every 90 days, and revoked in the lost-device runbook.
+  - **Documented fallback:** Dedicated IAM user `vesper-cloud-phone-drive` scoped strictly to the `DriveSync` policy (no archive access, no replica access). Access key stored only in the phone's secret manager entry, rotated every 90 days, and revoked in the lost-device runbook.
   - The phone never receives archive bucket access.
 
 ### 4. Client-side encryption (`rclone crypt`) and key custody

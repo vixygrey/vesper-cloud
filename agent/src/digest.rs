@@ -10,8 +10,8 @@ use anyhow::Result;
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_DIGEST_NTFY_URL: &str = "http://127.0.0.1:2586/digest";
-pub const DEFAULT_STATE_DIR: &str = "/var/lib/yozakura";
-pub const DEFAULT_GITHUB_REPO: &str = "vixygrey/vixygrey-server-setup";
+pub const DEFAULT_STATE_DIR: &str = "/var/lib/vesperine";
+pub const DEFAULT_GITHUB_REPO: &str = "vixygrey/vesper-cloud";
 
 #[derive(Debug, Clone)]
 pub struct DigestOptions {
@@ -107,8 +107,8 @@ pub async fn run_digest(opts: DigestOptions) -> Result<()> {
         &opts.ntfy_url,
         &opts.token_file,
         "default",
-        "yozakura: Weekly Digest",
-        "cherry_blossom",
+        "vesperine: Weekly Digest",
+        "crescent_moon",
         true,
         &markdown,
     )
@@ -213,7 +213,7 @@ pub fn read_system_info() -> SystemInfo {
         .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
         .unwrap_or_else(|| "unknown".to_string());
 
-    let flake_rev = fs::read_to_string("/etc/yozakura-flake-rev")
+    let flake_rev = fs::read_to_string("/etc/vesperine-flake-rev")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
@@ -233,7 +233,7 @@ pub fn read_system_info() -> SystemInfo {
 async fn fetch_alarm_summary(client: &aws_sdk_cloudwatch::Client) -> Result<AlarmSummary, String> {
     let resp = client
         .describe_alarms()
-        .alarm_name_prefix("yozakura-")
+        .alarm_name_prefix("vesperine-")
         .send()
         .await
         .map_err(|e| format!("DescribeAlarms failed: {e}"))?;
@@ -456,7 +456,7 @@ async fn check_pending_flake_lock_pr(github_repo: &str) -> Result<Option<String>
     let url = format!("https://api.github.com/repos/{github_repo}/pulls?state=open&per_page=20");
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
-        .user_agent("yozakura-digest")
+        .user_agent("vesperine-digest")
         .build()
         .map_err(|e| e.to_string())?;
 
@@ -485,7 +485,7 @@ fn find_flake_lock_pr(prs: &[GithubPr]) -> Option<String> {
 pub fn format_digest_markdown(r: &DigestReport) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "# yozakura Weekly Digest ({})\n\n",
+        "# vesperine Weekly Digest ({})\n\n",
         r.generated_utc
     ));
 
@@ -646,7 +646,7 @@ mod tests {
                 forecast_eom_usd: Some(36.10),
             }),
             buckets: vec![BucketSize {
-                name: "vg-000000-ente-photos".into(),
+                name: "vc-000000-ente-photos".into(),
                 size_gib: 42.5,
             }],
             system: SystemInfo {
@@ -655,15 +655,15 @@ mod tests {
                 reboot_pending: false,
             },
             pending_flake_pr: Ok(Some(
-                "#99 chore(nix): update flake.lock (https://github.com/vixygrey/vixygrey-server-setup/pull/99)".into(),
+                "#99 chore(nix): update flake.lock (https://github.com/vixygrey/vesper-cloud/pull/99)".into(),
             )),
         };
 
         let md = format_digest_markdown(&report);
-        assert!(md.contains("yozakura Weekly Digest"));
+        assert!(md.contains("vesperine Weekly Digest"));
         assert!(md.contains("AWS Marketplace (Claude/Bedrock): **$6.15**"));
         assert!(md.contains("*.example.com`: **74 days**"));
-        assert!(md.contains("vg-000000-ente-photos`: 42.50 GiB"));
+        assert!(md.contains("vc-000000-ente-photos`: 42.50 GiB"));
         assert!(md.contains("system-14-link"));
         assert!(md.contains("#99 chore(nix): update flake.lock"));
     }

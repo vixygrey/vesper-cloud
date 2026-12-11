@@ -6,7 +6,7 @@ import { createTestApp } from './test-helpers';
 function synthMainTemplate(): Template {
   const app = createTestApp();
   const config = loadConfig('config.example.json');
-  const stack = new SelfhostStack(app, 'VixygreyServerStack', {
+  const stack = new SelfhostStack(app, 'VesperCloudStack', {
     env: { account: config.accountId, region: config.awsRegion },
     config,
   });

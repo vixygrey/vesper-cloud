@@ -133,7 +133,7 @@ export class MonitoringConstruct extends Construct {
     });
 
     this.dlmPolicy = new dlm.CfnLifecyclePolicy(this, 'SrvVolumeDailySnapshots', {
-      description: 'Daily 0400 UTC EBS snapshots of vixygrey-server srv volume - keep 7',
+      description: 'Daily 0400 UTC EBS snapshots of vesper-cloud srv volume - keep 7',
       state: 'ENABLED',
       executionRoleArn: dlmRole.roleArn,
       policyDetails: {

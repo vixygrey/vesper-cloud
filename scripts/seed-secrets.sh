@@ -3,12 +3,12 @@ set -euo pipefail
 umask 077
 
 # Generates high-entropy secrets and seeds AWS SSM Parameter Store SecureStrings under
-# /vixygrey-server/*. Never prints secrets to stdout/scrollback; writes newly generated
+# /vesper-cloud/*. Never prints secrets to stdout/scrollback; writes newly generated
 # operator-escrow secrets strictly to 0600 .secrets/escrow-once.txt (or pipes via SECRET_MANAGER_CMD).
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG_FILE="${REPO_ROOT}/cdk/config.json"
-SSM_PREFIX="/vixygrey-server"
+SSM_PREFIX="/vesper-cloud"
 FORCE=0
 DRY_RUN=0
 MINT_SES_KEY=0
@@ -21,7 +21,7 @@ Options:
   --config <path>    Path to CDK config JSON (default: cdk/config.json)
   --force            Overwrite existing SSM parameters (use for intentional secret rotation)
   --dry-run          Validate local inputs and print SSM parameter plan without writing to AWS
-  --mint-ses-key     Create an IAM access key for vixygrey-server-ses-smtp-relay, derive the
+  --mint-ses-key     Create an IAM access key for vesper-cloud-ses-smtp-relay, derive the
                      region-specific SigV4 SES SMTP password, and upload both to SSM
   -h, --help         Show this help message
 EOF
@@ -96,7 +96,7 @@ record_escrow() {
   fi
   if [[ "${ESCROW_WRITTEN}" -eq 0 ]]; then
     {
-      echo "# vixygrey-server bootstrap escrow secrets (generated $(date -u +%Y-%m-%dT%H:%M:%SZ))"
+      echo "# vesper-cloud bootstrap escrow secrets (generated $(date -u +%Y-%m-%dT%H:%M:%SZ))"
       echo "# Copy into your Git-synced secret manager AND offline escrow, then securely delete this file."
     } >"${ESCROW_FILE}"
     chmod 600 "${ESCROW_FILE}"
@@ -268,7 +268,7 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
   echo "[dry-run] would seed SecureString ${SSM_PREFIX}/ssh/host_ed25519_key (Persisted host SSH Ed25519 key)"
 else
   if [[ ! -f "${SSH_HOST_KEY}" ]]; then
-    ssh-keygen -t ed25519 -N "" -C "vixygrey-server-host" -f "${SSH_HOST_KEY}" >/dev/null
+    ssh-keygen -t ed25519 -N "" -C "vesper-cloud-host" -f "${SSH_HOST_KEY}" >/dev/null
     chmod 600 "${SSH_HOST_KEY}"
   fi
   put_secret "${SSM_PREFIX}/ssh/host_ed25519_key" "$(cat "${SSH_HOST_KEY}")" "Persisted host SSH Ed25519 private key"
@@ -305,9 +305,9 @@ seed_random_secret "${SSM_PREFIX}/ente/smtp_password" "rand_b64 24" "Ente intern
 # 4. Optional SES SMTP relay IAM access key minting + SigV4 SMTP password derivation
 if [[ "${MINT_SES_KEY}" -eq 1 ]]; then
   if [[ "${DRY_RUN}" -eq 1 ]]; then
-    echo "[dry-run] would mint IAM access key for vixygrey-server-ses-smtp-relay and derive SigV4 SES SMTP password for ${SES_REGION}"
+    echo "[dry-run] would mint IAM access key for vesper-cloud-ses-smtp-relay and derive SigV4 SES SMTP password for ${SES_REGION}"
   else
-    key_json="$(aws iam create-access-key --user-name vixygrey-server-ses-smtp-relay --output json)"
+    key_json="$(aws iam create-access-key --user-name vesper-cloud-ses-smtp-relay --output json)"
     ses_ak="$(jq -r '.AccessKey.AccessKeyId' <<<"${key_json}")"
     ses_sk="$(jq -r '.AccessKey.SecretAccessKey' <<<"${key_json}")"
     ses_smtp_pw="$(derive_ses_smtp_password "${SES_REGION}" "${ses_sk}")"
@@ -318,7 +318,7 @@ if [[ "${MINT_SES_KEY}" -eq 1 ]]; then
     echo "Minted SES SMTP credentials for region ${SES_REGION} and stored in SSM."
   fi
 else
-  echo "Note: Run with --mint-ses-key after 'cdk deploy' creates vixygrey-server-ses-smtp-relay to derive and upload SES SMTP credentials."
+  echo "Note: Run with --mint-ses-key after 'cdk deploy' creates vesper-cloud-ses-smtp-relay to derive and upload SES SMTP credentials."
 fi
 
 if [[ "${ESCROW_WRITTEN}" -eq 1 ]]; then

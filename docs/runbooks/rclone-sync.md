@@ -14,19 +14,19 @@
 
 ## 1. Prerequisites
 
-1. Deploy `VixygreyServerStack` and `VixygreyServerReplicaStack` (`<bucket-prefix>-drive` with day-0 `INTELLIGENT_TIERING` + CRR to `us-east-2`).
+1. Deploy `VesperCloudStack` and `VesperCloudReplicaStack` (`<bucket-prefix>-drive` with day-0 `INTELLIGENT_TIERING` + CRR to `us-east-2`).
 2. Assign your IAM Identity Center user the **`DriveSync`** permission set (`clients/desktop/drive-sync-permission-set.json` if Identity Center lives in a separate management account).
-3. Configure `~/.aws/config` with `[profile vixygrey-drive]` and sign in:
+3. Configure `~/.aws/config` with `[profile vesper-drive]` and sign in:
    ```bash
-   aws sso login --profile vixygrey-drive
-   aws sts get-caller-identity --profile vixygrey-drive
+   aws sso login --profile vesper-drive
+   aws sts get-caller-identity --profile vesper-drive
    ```
 4. Install `rclone >= v1.76.1` and create `~/.config/rclone/rclone.conf` (mode `0600`) from [rclone.conf.example](../../clients/desktop/rclone.conf.example) using escrowed keys ([crypt-key-escrow.md](./crypt-key-escrow.md)).
-5. Save your revocable write-only **`desktop`** ntfy token (from your secret manager, matching SSM `/vixygrey-server/secrets/ntfy/desktop_token`) to:
+5. Save your revocable write-only **`desktop`** ntfy token (from your secret manager, matching SSM `/vesper-cloud/secrets/ntfy/desktop_token`) to:
    ```bash
-   install -d -m 700 ~/.config/vixygrey-server
-   printf '%s' "<desktop-ntfy-token>" > ~/.config/vixygrey-server/ntfy-desktop-token
-   chmod 600 ~/.config/vixygrey-server/ntfy-desktop-token
+   install -d -m 700 ~/.config/vesper-cloud
+   printf '%s' "<desktop-ntfy-token>" > ~/.config/vesper-cloud/ntfy-desktop-token
+   chmod 600 ~/.config/vesper-cloud/ntfy-desktop-token
    ```
 
 ---
@@ -38,7 +38,7 @@
 1. Create the sentinel file locally and upload it to `drive-crypt:docs`:
    ```bash
    mkdir -p ~/Documents
-   printf 'vixygrey-drive-sentinel\n' > ~/Documents/RCLONE_TEST
+   printf 'vesper-drive-sentinel\n' > ~/Documents/RCLONE_TEST
    rclone copyto ~/Documents/RCLONE_TEST drive-crypt:docs/RCLONE_TEST
    rclone ls drive-crypt:docs
    ```
@@ -98,10 +98,10 @@ Test failure alerting once by temporarily pointing `rclone-bisync.service` at a 
 
 ### macOS (`launchd` User Agent)
 
-Create `~/Library/LaunchAgents/com.vixygrey.rclone-bisync.plist` with `StartInterval = 600` invoking a small wrapper script that runs the same `rclone bisync` flags and posts to `https://ntfy.example.com/alerts` with `~/.config/vixygrey-server/ntfy-desktop-token` on non-zero exit, then load with:
+Create `~/Library/LaunchAgents/com.vesper.rclone-bisync.plist` with `StartInterval = 600` invoking a small wrapper script that runs the same `rclone bisync` flags and posts to `https://ntfy.example.com/alerts` with `~/.config/vesper-cloud/ntfy-desktop-token` on non-zero exit, then load with:
 
 ```bash
-launchctl load -w ~/Library/LaunchAgents/com.vixygrey.rclone-bisync.plist
+launchctl load -w ~/Library/LaunchAgents/com.vesper.rclone-bisync.plist
 ```
 
 ---
@@ -144,6 +144,6 @@ fusermount -u ~/Media   # Linux
 - **`--max-delete 10` safety trip:** If more than 10% of files were legitimately deleted, inspect logs (`journalctl --user -u rclone-bisync.service -n 100`), confirm the deletions were intentional, and run one manual `bisync` with `--force`.
 - **SSO profile fallback:** If an older `rclone` build or non-standard shell cannot read IAM Identity Center SSO profiles via `env_auth = true`, export short-lived environment credentials first:
   ```bash
-  eval "$(aws configure export-credentials --profile vixygrey-drive --format env)"
+  eval "$(aws configure export-credentials --profile vesper-drive --format env)"
   rclone ls drive-crypt:docs
   ```
