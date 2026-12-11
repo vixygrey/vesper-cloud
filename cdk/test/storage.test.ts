@@ -1,11 +1,11 @@
-import * as cdk from 'aws-cdk-lib';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import { loadConfig } from '../lib/props';
 import { ReplicaStack } from '../lib/replica-stack';
 import { SelfhostStack } from '../lib/selfhost-stack';
+import { createTestApp } from './test-helpers';
 
 function synthStacks(): { replicaTemplate: Template; mainTemplate: Template } {
-  const app = new cdk.App();
+  const app = createTestApp();
   const config = loadConfig('config.example.json');
   const replicaStack = new ReplicaStack(app, 'VixygreyServerReplicaStack', {
     env: { account: config.accountId, region: config.replicaRegion },
