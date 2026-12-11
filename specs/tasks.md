@@ -170,7 +170,7 @@ flowchart LR
 
 ## Phase 2: Stalwart 1.x Mail, Calendar, Contacts, and Amazon SES Integration
 
-- [ ] **T2.1: Enable Mail DNS Records & SES Identity in `DnsMailConstruct`** (`#14`)
+- [x] **T2.1: Enable Mail DNS Records & SES Identity in `DnsMailConstruct`** (`#14`)
   - **Files:** `cdk/lib/constructs/dns-mail.ts`, `cdk/test/selfhost-stack.test.ts`
   - **Traces:** `FR-SVC-002`; SDS §2.8; ADR-0002, ADR-0010
   - **Work:**
