@@ -84,7 +84,6 @@ in
       "mail.${domain}" = {
         useACMEHost = domain;
         logFormat = null;
-        logFormat = null;
         extraConfig = ''
           redir /.well-known/caldav /dav/cal/ 301
           redir /.well-known/carddav /dav/card/ 301
