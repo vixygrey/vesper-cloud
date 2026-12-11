@@ -1,9 +1,11 @@
 # System Design Specification (SDS)
 
-- **Project:** `selfhost-gateway`
-- **Status:** Baseline (Rev 3 aligned)
+- **Project:** `vixygrey-server`
+- **Status:** Baseline (Rev 3 + Design Review Remediation)
 - **Target Region:** `us-west-2` (primary), `us-east-2` (photo replica)
-- **References:** [`OVERVIEW.md`](../OVERVIEW.md), [`specs/requirements.md`](./requirements.md), [`specs/adr/README.md`](./adr/README.md)
+- **Precedence:** Normative for implementation (see [`AGENTS.md`](../AGENTS.md) §5)
+- **Container Runtime:** Rootful **Podman 4.9** systemd Quadlets on Ubuntu 24.04 LTS (never Docker)
+- **References:** [`specs/requirements.md`](./requirements.md), [`specs/adr/README.md`](./adr/README.md), [`OVERVIEW.md`](../OVERVIEW.md)
 
 ---
 
@@ -13,10 +15,10 @@
 
 | Zone | Network / Interface | Permitted Traffic | Enforcement Layers |
 |---|---|---|---|
-| **Public Edge** | Internet -> Elastic IP (`eth0`) | TCP `22` (Forgejo Git SSH), `25`, `80`, `443`, `465`, `587`, `993`; UDP `51820` (WireGuard) | 1. AWS Security Group<br>2. Host `nftables` (`inet selfhost`)<br>3. Caddy public-path allowlists<br>4. Socket bind address (`<private-ip>:22` for Forgejo) |
-| **VPN Plane** | WireGuard `wg0` (`10.8.0.0/24`, server `10.8.0.1`) | Host SSH (`10.8.0.1:22`), Blocky DNS (`10.8.0.1:53`), Syncthing (`10.8.0.1:8384`, `10.8.0.1:22000`), Caddy admin routes (`remote_ip 10.8.0.0/24`) | 1. Encrypted WireGuard tunnel<br>2. `nftables` (`iifname "wg0" accept`)<br>3. Socket bind address (`10.8.0.1`)<br>4. Blocky split-horizon DNS -> `10.8.0.1`<br>5. Caddy `@vpn remote_ip 10.8.0.0/24` |
-| **Container Bridge** | Podman `selfhosted.network` (`10.89.0.0/24`) | East-west HTTP between Caddy and web containers; Postgres `:5432` to `ente-museum`; internal SMTP `:587` to `stalwart` | Rootful Podman netavark bridge; no host port published for internal-only ports |
-| **AWS Control Plane** | IAM + VPC Gateway Endpoint + IMDSv2 | S3 bucket R/W via Gateway Endpoint, SSM Parameter Store reads, Route 53 `_acme-challenge` TXT updates, CloudWatch metrics, SSM Session Manager break-glass | IAM instance profile (`EC2-SelfHosted-Role`) with explicit `Deny` on S3 version deletion; IMDSv2 hop limit `2` |
+| **Public Edge** | Internet -> Elastic IP (uplink ENI, e.g. `ens5`) | TCP `22` (Forgejo rootless Git SSH, rate-limited), `25`, `80`, `443` (TCP only), `465`, `587`, `993`; UDP `51820` (WireGuard) | 1. AWS Security Group (8 rules, IPv4 only)<br>2. Host `nftables` (`inet vixygrey_server`: `input` for UDP `51820`; `forward` DNAT allowlist for container ports)<br>3. Caddy public-path allowlists<br>4. Socket bind address (`<private-ip>:22 -> 2222` for Forgejo) |
+| **VPN Plane** | WireGuard `wg0` (`10.8.0.0/24`, server `10.8.0.1`) | Host SSH (`10.8.0.1:22`), Blocky DNS (`10.8.0.1:53`), Syncthing (`10.8.0.1:8384`, `10.8.0.1:22000`), Caddy admin routes (`remote_ip 10.8.0.0/24`) | 1. Encrypted WireGuard tunnel<br>2. `nftables` (`iifname "wg0" ip saddr 10.8.0.0/24 accept`)<br>3. Uplink-only masquerade (never NATs `wg0 -> podman*`, preserving `10.8.0.x` to Caddy)<br>4. Socket bind address (`10.8.0.1`)<br>5. Blocky split-horizon DNS -> `10.8.0.1`<br>6. Caddy `@vpn remote_ip 10.8.0.0/24` |
+| **Container Bridge** | Podman `selfhosted.network` (`10.89.0.0/24`, gateway `10.89.0.1`) | East-west HTTP between Caddy and web containers; Postgres `:5432` to `ente-museum`; internal SMTP `:587` to `stalwart`; container DNS to aardvark-dns (`10.89.0.1:53`) | Rootful Podman netavark bridge; `nftables` `input` permits containers **only** to `10.89.0.1:53` (blocked from `10.8.0.1:22` and `10.8.0.1:8384`); `127.0.0.1:2586` loopback publish for host -> ntfy alerts |
+| **AWS Control Plane** | IAM + VPC S3 Gateway Endpoint + IMDSv2 | S3 bucket R/W via Gateway Endpoint, SSM Parameter Store reads, Route 53 `_acme-challenge` TXT updates, CloudWatch metrics, SSM Session Manager & Run Command | IAM instance profile (`EC2-VixygreyServer-Role`) with explicit `Deny` on S3 version deletion; IMDSv2 hop limit `2` |
 
 ### 1.2 Request Routing and Port Separation
 
@@ -31,34 +33,34 @@ flowchart TB
         VpnPeer["Desktop (10.8.0.3) / Phone (10.8.0.2)"]
     end
 
-    subgraph Host["EC2 t4g.medium (eth0: <private-ip>, wg0: 10.8.0.1)"]
+    subgraph Host["EC2 t4g.medium (uplink ENI: <private-ip>, wg0: 10.8.0.1)"]
         Blocky["Blocky DNS (10.8.0.1:53)"]
         Sshd["Host sshd (10.8.0.1:22)"]
-        Syncthing["Syncthing (10.8.0.1:8384, :22000)"]
-        Caddy["Caddy (:80, :443 on 0.0.0.0)"]
-        ForgejoSsh["Forgejo SSH (<private-ip>:22)"]
-        StalwartMail["Stalwart (:25, :465, :587, :993)"]
+        Syncthing["Syncthing 2.x (10.8.0.1:8384, :22000)"]
+        Caddy["Caddy (:80/tcp, :443/tcp)"]
+        ForgejoSsh["Forgejo Rootless SSH (<private-ip>:22 -> 2222)"]
+        StalwartMail["Stalwart 1.x (:25, :465, :587, :993)"]
 
-        subgraph Bridge["Podman Bridge: selfhosted.network"]
+        subgraph Bridge["Podman Bridge: selfhosted.network (10.89.0.0/24)"]
             ForgejoHttp["forgejo:3000"]
             StalwartHttp["stalwart:8080 / :587"]
             Sftpgo["sftpgo:8080"]
             EnteMuseum["ente-museum:8080"]
             EnteWeb["ente-web:3000 / :3002"]
             Postgres["postgres:5432"]
-            Ntfy["ntfy:80"]
+            Ntfy["ntfy:80 (also 127.0.0.1:2586)"]
             Freshrss["freshrss:80"]
             Linkding["linkding:9090"]
         end
     end
 
     VpnPeer -->|"DNS query"| Blocky
-    Blocky -.->|"Resolves *.domain -> 10.8.0.1"| VpnPeer
+    Blocky -.->|"Resolves serviceHostnames -> 10.8.0.1"| VpnPeer
     VpnPeer -->|"SSH 10.8.0.1:22"| Sshd
     VpnPeer -->|"Sync 10.8.0.1:22000"| Syncthing
-    VpnPeer -->|"HTTPS to 10.8.0.1:443 (src 10.8.0.x)"| Caddy
+    VpnPeer -->|"HTTPS to 10.8.0.1:443 (src 10.8.0.x preserved)"| Caddy
     PubUser -->|"HTTPS to EIP:443 (public paths only)"| Caddy
-    PubUser -->|"Git SSH to EIP:22"| ForgejoSsh
+    PubUser -->|"Git SSH to EIP:22 (rate-limited)"| ForgejoSsh
     ExtMTA -->|"SMTP :25"| StalwartMail
 
     Caddy --> ForgejoHttp
@@ -78,252 +80,234 @@ flowchart TB
 
 ### 2.1 Typed Configuration Contract (`cdk/lib/props.ts`)
 
-`cdk/config.json` (copied from `cdk/config.example.json`) is validated at synthesis time against the following TypeScript interface:
+`cdk/config.json` (or an alternate file passed via `-c configFile=config.staging.json`, copied from `cdk/config.example.json`) is validated at synthesis time:
 
 ```typescript
 export interface VpnPeerConfig {
-  readonly name: string;        // e.g. "phone", "desktop", "spare"
-  readonly address: string;     // e.g. "10.8.0.2/32"
-  readonly publicKeySsmPath: string; // e.g. "/selfhost/wireguard/peer_phone_pubkey"
+  readonly name: string;               // e.g. "phone", "desktop", "spare"
+  readonly address: string;            // e.g. "10.8.0.2/32"
+  readonly publicKeySsmPath: string;   // e.g. "/vixygrey-server/wireguard/peer_phone_pubkey"
 }
 
 export interface SelfhostConfig {
-  readonly accountId: string;
-  readonly domainName: string;       // e.g. "example.com"
-  readonly awsRegion: string;        // "us-west-2" (D10)
-  readonly sesRegion: string;        // "us-west-2" (D10)
-  readonly replicaRegion: string;    // "us-east-2" (D12)
-  readonly alertEmail: string;
-  readonly bedrockRegions: string[]; // e.g. ["us-west-2", "us-east-1", "us-east-2"]
-  readonly monthlyCostBudgetUsd: number;    // default: 50
-  readonly monthlyBedrockBudgetUsd: number; // default: 50
+  readonly accountId: string;          // e.g. "123456789012" in examples
+  readonly domainName: string;         // e.g. "example.com" in examples
+  readonly bucketPrefix: string;       // dot-free, non-identifying prefix e.g. "vg-000000"
+  readonly awsRegion: string;          // "us-west-2" (D10)
+  readonly sesRegion: string;          // "us-west-2" (D10)
+  readonly replicaRegion: string;      // "us-east-2" (D12)
+  readonly alertEmail: string;         // e.g. "admin@example.com" in examples
+  readonly serviceHostnames: string[]; // canonical single source for Route 53 A records + Blocky customDNS:
+                                       // ["mail","git","files","photos","photos-api","albums","ntfy","rss","links","autoconfig"]
+  readonly bedrockRegions: string[];   // e.g. ["us-west-2", "us-east-1", "us-east-2"]
+  readonly monthlyCostBudgetUsd: number;      // default: 50
+  readonly monthlyBedrockBudgetUsd: number;   // default: 50
   readonly vpnPeers: VpnPeerConfig[];
-  readonly createEnteS3IamUser?: boolean;      // fallback flag (D3), default false
-  readonly createStalwartIamUsers?: boolean;   // fallback flag (D2, D9), default false
+  readonly createEnteS3IamUser?: boolean;     // fallback flag (ADR-0003), default false
+  readonly createStalwartIamUsers?: boolean;  // fallback flag (ADR-0002, ADR-0009), default true for stalwart-s3 if needed
+  readonly dmarcPolicy?: 'none' | 'quarantine' | 'reject'; // start "none" during warm-up
+  readonly enableMailDnsRecords?: boolean;    // Phase 1: false (A records only); Phase 2: true (MX/SPF/DMARC/SRV/SES)
+  readonly ssoInstanceArn?: string;           // optional: if set, synthesize BedrockInvoke CfnPermissionSet
 }
 ```
 
+Validation rules enforced in `loadConfig()`:
+- `bucketPrefix` matches `/^[a-z0-9][a-z0-9-]{2,28}[a-z0-9]$/` (lowercase, no dots, no domain substring).
+- `serviceHostnames` is non-empty and deduplicated; both `DnsRecordsConstruct` (Route 53) and `host.env` -> Blocky consume this exact array so public and split-horizon DNS never drift.
+
 ### 2.2 Multi-Stack Entrypoint (`cdk/bin/app.ts`)
 
-`cdk/bin/app.ts` loads `cdk/config.json` and instantiates two stacks:
-
-1. `ReplicaStack` (`SelfhostPhotoReplicaStack`) in `env: { account: config.accountId, region: config.replicaRegion }` (`us-east-2`):
-   - Provisions `<domain>-ente-photos-replica`.
-   - Exports deterministic bucket ARN `arn:aws:s3:::${config.domainName}-ente-photos-replica`.
-2. `SelfhostStack` (`SelfhostGatewayStack`) in `env: { account: config.accountId, region: config.awsRegion }` (`us-west-2`):
-   - `SelfhostStack.addDependency(replicaStack)` ensures the replica bucket exists before primary bucket replication is configured.
-   - Composes the eight domain constructs described in §2.3 to §2.10.
+1. `VixygreyServerReplicaStack` in `env: { account: config.accountId, region: config.replicaRegion }` (`us-east-2`):
+   - Provisions `${config.bucketPrefix}-ente-photos-replica`.
+2. `VixygreyServerStack` in `env: { account: config.accountId, region: config.awsRegion }` (`us-west-2`):
+   - `mainStack.addDependency(replicaStack)` ensures the replica bucket exists before primary replication is attached.
+   - Composes the constructs described in §2.3 through §2.10.
 
 ### 2.3 `NetworkingConstruct` (`cdk/lib/constructs/networking.ts`)
 
 - **VPC (`ec2.Vpc`):**
-  - `ipAddresses: ec2.IpAddresses.cidr('10.42.0.0/24')`
-  - `maxAzs: 1` (`us-west-2a`)
-  - `natGateways: 0`
-  - `subnetConfiguration: [{ name: 'Public', subnetType: ec2.SubnetType.PUBLIC, cidrMask: 24 }]`
-  - `enableDnsHostnames: true`, `enableDnsSupport: true`
+  - `ipAddresses: ec2.IpAddresses.cidr('10.42.0.0/24')`, `maxAzs: 1`, `natGateways: 0`, one public subnet, IPv4 only.
 - **S3 Gateway Endpoint:**
-  - `vpc.addGatewayEndpoint('S3GatewayEndpoint', { service: ec2.GatewayVpcEndpointAwsService.S3 })`
+  - `vpc.addGatewayEndpoint('S3GatewayEndpoint', { service: ec2.GatewayVpcEndpointAwsService.S3 })`.
 - **Security Group (`ec2.SecurityGroup`):**
-  - `allowAllOutbound: true`, `disableInlineRules: false`, IPv4 only (no `Peer.anyIpv6()`).
-  - Inbound rules from `ec2.Peer.anyIpv4()`:
+  - `allowAllOutbound: true`, IPv4 only (zero IPv6 rules).
+  - Exactly 8 inbound rules from `ec2.Peer.anyIpv4()`:
     - TCP `22` (`Forgejo Git SSH`)
     - TCP `25` (`Stalwart Inbound SMTP`)
     - TCP `80` (`Caddy HTTP / ACME`)
-    - TCP `443` (`Caddy HTTPS`)
+    - TCP `443` (`Caddy HTTPS, TCP only`)
     - TCP `465` (`Stalwart SMTPS Submission`)
     - TCP `587` (`Stalwart STARTTLS Submission`)
     - TCP `993` (`Stalwart IMAPS`)
     - UDP `51820` (`WireGuard VPN`)
 - **Elastic IP (`ec2.CfnEIP` + `ec2.CfnEIPAssociation`):**
   - `domain: 'vpc'`, `applyRemovalPolicy(cdk.RemovalPolicy.RETAIN)`.
-  - Associated with the EC2 instance created in `ComputeConstruct`.
 
-### 2.4 `StorageConstruct` (`cdk/lib/constructs/storage.ts`) & `ReplicaStack` (`cdk/lib/replica-stack.ts`)
+### 2.4 `StorageConstruct` (`cdk/lib/constructs/storage.ts`) & `VixygreyServerReplicaStack` (`cdk/lib/replica-stack.ts`)
 
 #### Primary Buckets (`us-west-2`)
 
-All four primary buckets use a shared helper enforcing:
-- `bucketName: `${domainName}-${suffix}``
-- `blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL`
-- `encryption: s3.BucketEncryption.S3_MANAGED`
-- `enforceSSL: true`
-- `versioned: true`
-- `removalPolicy: cdk.RemovalPolicy.RETAIN`
-- `lifecycleRules`:
-  - `noncurrentVersionExpiration: cdk.Duration.days(30)`
-  - `abortIncompleteMultipartUploadAfter: cdk.Duration.days(7)`
+All four primary buckets enforce `BlockPublicAccess.BLOCK_ALL`, `BucketEncryption.S3_MANAGED`, `enforceSSL: true`, `versioned: true`, `RemovalPolicy.RETAIN`, noncurrent version expiration at `30 days`, and incomplete multipart abort at `7 days`:
 
 | Construct Property | Bucket Name | Extra Configuration |
 |---|---|---|
-| `cloudDriveBucket` | `<domain>-cloud-drive` | Standard lifecycle |
-| `entePhotosBucket` | `<domain>-ente-photos` | CORS rule (`allowedMethods: [GET, PUT, POST, DELETE, HEAD]`, `allowedOrigins: ['https://photos.<domain>', 'https://albums.<domain>']`, `allowedHeaders: ['*']`, `exposedHeaders: ['ETag']`, `maxAge: 3000`); CRR to `us-east-2` |
-| `mailBlobsBucket` | `<domain>-mail-blobs` | Standard lifecycle |
-| `backupsBucket` | `<domain>-ec2-backups` | Standard lifecycle; no storage class transitions |
+| `cloudDriveBucket` | `${bucketPrefix}-cloud-drive` | Standard lifecycle |
+| `entePhotosBucket` | `${bucketPrefix}-ente-photos` | CORS (`GET`, `PUT`, `POST`, `DELETE`, `HEAD` from `https://photos.${domainName}`, `https://albums.${domainName}`; `allowedHeaders: ['*']`; `exposedHeaders: ['ETag']`; `maxAge: 3000`); S3 CRR to `us-east-2` |
+| `mailBlobsBucket` | `${bucketPrefix}-mail-blobs` | Standard lifecycle |
+| `backupsBucket` | `${bucketPrefix}-ec2-backups` | Standard lifecycle; S3 Standard only (no Glacier transitions) |
 
 #### Replica Bucket (`us-east-2`) and Cross-Region Replication
 
-- `ReplicaStack` creates `<domain>-ente-photos-replica` with `versioned: true`, `S3_MANAGED`, `BLOCK_ALL`, `enforceSSL: true`, `RETAIN`, and `noncurrentVersionExpiration: cdk.Duration.days(90)`.
-- `StorageConstruct` creates an IAM Role `EntePhotosReplicationRole` (`assumedBy: new iam.ServicePrincipal('s3.amazonaws.com')`):
-  - Grants `s3:GetReplicationConfiguration`, `s3:ListBucket` on `<domain>-ente-photos`.
-  - Grants `s3:GetObjectVersionForReplication`, `s3:GetObjectVersionAcl`, `s3:GetObjectVersionTagging` on `<domain>-ente-photos/*`.
-  - Grants `s3:ReplicateObject`, `s3:ReplicateTags`, `s3:ObjectOwnerOverrideToBucketOwner` on `arn:aws:s3:::<domain>-ente-photos-replica/*` (explicitly excluding `s3:ReplicateDelete`).
-- Configures `CfnBucket.replicationConfiguration` on `entePhotosBucket`:
-  - `Status: 'Enabled'`
-  - `Priority: 1`
-  - `Filter: { Prefix: '' }`
-  - `DeleteMarkerReplication: { Status: 'Disabled' }`
-  - `Destination: { Bucket: 'arn:aws:s3:::<domain>-ente-photos-replica' }`
+- `VixygreyServerReplicaStack` creates `${bucketPrefix}-ente-photos-replica` with `versioned: true`, `S3_MANAGED`, `BLOCK_ALL`, `enforceSSL: true`, `RETAIN`, and `noncurrentVersionExpiration: 90 days`.
+- `StorageConstruct` creates IAM Role `EntePhotosReplicationRole` (`s3.amazonaws.com` principal):
+  - `s3:GetReplicationConfiguration`, `s3:ListBucket` on primary bucket.
+  - `s3:GetObjectVersionForReplication`, `s3:GetObjectVersionAcl`, `s3:GetObjectVersionTagging` on primary bucket `/*`.
+  - `s3:ReplicateObject`, `s3:ReplicateTags`, `s3:ObjectOwnerOverrideToBucketOwner` on replica bucket `/*` (never `s3:ReplicateDelete`).
+- Primary bucket `replicationConfiguration`: `Status: 'Enabled'`, `Priority: 1`, `Filter: { Prefix: '' }`, `DeleteMarkerReplication: { Status: 'Disabled' }`.
 
 ### 2.5 `SecretsConstruct` (`cdk/lib/constructs/secrets.ts`)
 
-#### SSM Parameter Store Schema
+#### SSM Parameter Store Schema (`/vixygrey-server/*`)
 
-All secrets live outside CDK under `/selfhost/*` as `SecureString` parameters created by `scripts/seed-secrets.sh`. `SecretsConstruct` exports the canonical parameter path constants and IAM ARN pattern `arn:aws:ssm:${region}:${account}:parameter/selfhost/*`:
+Non-secret runtime parameters (`String`) managed by CDK:
+- `/vixygrey-server/bundle/s3-uri`: Updated on every `cdk deploy` with `s3://${asset.s3BucketName}/${asset.s3ObjectKey}`.
+- `/vixygrey-server/config/host-env`: JSON/env metadata (`DOMAIN_NAME`, `BUCKET_PREFIX`, `AWS_REGION`, `SES_REGION`, `HOSTED_ZONE_ID`, `SRV_VOLUME_ID`, `SERVICE_HOSTNAMES`) read by constant UserData / `bootstrap.sh`.
+
+All secrets live outside CDK as `SecureString` parameters created by `scripts/seed-secrets.sh`:
 
 | SSM Parameter Path | Description | Consumer |
 |---|---|---|
-| `/selfhost/wireguard/server_private_key` | WireGuard `wg0` server private key | `bootstrap.sh` -> `/etc/wireguard/wg0.conf` |
-| `/selfhost/wireguard/server_public_key` | WireGuard `wg0` server public key | Client profiles / verification |
-| `/selfhost/wireguard/peer_phone_pubkey` | Phone (`10.8.0.2/32`) public key | `/etc/wireguard/wg0.conf` |
-| `/selfhost/wireguard/peer_desktop_pubkey` | Desktop (`10.8.0.3/32`) public key | `/etc/wireguard/wg0.conf` |
-| `/selfhost/wireguard/peer_spare_pubkey` | Spare (`10.8.0.4/32`) public key | `/etc/wireguard/wg0.conf` |
-| `/selfhost/restic/password` | Restic backup repository encryption password | `/etc/selfhost/secrets/restic.password` |
-| `/selfhost/forgejo/secret_key` | Forgejo `SECRET_KEY` | `/etc/selfhost/secrets/forgejo.env` |
-| `/selfhost/forgejo/internal_token` | Forgejo `INTERNAL_TOKEN` | `/etc/selfhost/secrets/forgejo.env` |
-| `/selfhost/forgejo/smtp_password` | Forgejo internal SMTP password (`stalwart:587`) | `/etc/selfhost/secrets/forgejo.env` |
-| `/selfhost/ntfy/server_token` | ntfy token (`tk_...`) with write access to `/alerts` | `/etc/selfhost/secrets/ntfy-alert.env` |
-| `/selfhost/stalwart/admin_password` | Stalwart fallback admin password hash | `/etc/selfhost/secrets/stalwart.env` |
-| `/selfhost/stalwart/ses_smtp_user` | IAM SMTP username for `ses-smtp-relay` | `/etc/selfhost/secrets/stalwart.env` |
-| `/selfhost/stalwart/ses_smtp_password` | Derived SES SMTP password | `/etc/selfhost/secrets/stalwart.env` |
-| `/selfhost/sftpgo/smtp_password` | SFTPGo internal SMTP password | `/etc/selfhost/secrets/sftpgo.env` |
-| `/selfhost/ente/db_password` | Postgres `ente` user password | `/etc/selfhost/secrets/postgres.env`, `museum.yaml` |
-| `/selfhost/ente/key_encryption` | Ente 32-byte base64 encryption key | `/etc/selfhost/secrets/museum.yaml` |
-| `/selfhost/ente/key_hash` | Ente 64-byte base64 hash key | `/etc/selfhost/secrets/museum.yaml` |
-| `/selfhost/ente/jwt_secret` | Ente 32-byte base64 JWT secret | `/etc/selfhost/secrets/museum.yaml` |
-| `/selfhost/ente/smtp_password` | Ente internal SMTP password | `/etc/selfhost/secrets/museum.yaml` |
-| `/selfhost/ssh/host_ed25519_key` | Optional persisted host SSH private key | `/etc/ssh/ssh_host_ed25519_key` |
+| `/vixygrey-server/wireguard/server_private_key` | WireGuard `wg0` server private key | `/etc/wireguard/wg0.conf` |
+| `/vixygrey-server/wireguard/server_public_key` | WireGuard `wg0` server public key | Client profiles / verify |
+| `/vixygrey-server/wireguard/peer_phone_pubkey` | Phone (`10.8.0.2/32`) public key | `/etc/wireguard/wg0.conf` |
+| `/vixygrey-server/wireguard/peer_desktop_pubkey` | Desktop (`10.8.0.3/32`) public key | `/etc/wireguard/wg0.conf` |
+| `/vixygrey-server/wireguard/peer_spare_pubkey` | Spare (`10.8.0.4/32`) public key | `/etc/wireguard/wg0.conf` |
+| `/vixygrey-server/restic/password` | Restic backup encryption password | `/etc/vixygrey-server/secrets/restic.password` |
+| `/vixygrey-server/forgejo/secret_key` | Forgejo `SECRET_KEY` | `/etc/vixygrey-server/secrets/forgejo.env` |
+| `/vixygrey-server/forgejo/internal_token` | Forgejo `INTERNAL_TOKEN` | `/etc/vixygrey-server/secrets/forgejo.env` |
+| `/vixygrey-server/forgejo/admin_password` | Forgejo first-run admin password | First-run provisioning (`forgejo admin user create`) |
+| `/vixygrey-server/forgejo/smtp_password` | Forgejo internal SMTP password (`stalwart:587`) | Forgejo env + Stalwart `plan.ndjson` |
+| `/vixygrey-server/ntfy/admin_password_hash` | Bcrypt hash for ntfy admin (`ntfy user hash`) | `/etc/vixygrey-server/secrets/ntfy-server.yml` |
+| `/vixygrey-server/ntfy/server_password_hash` | Bcrypt hash for ntfy `server` alert user | `/etc/vixygrey-server/secrets/ntfy-server.yml` |
+| `/vixygrey-server/ntfy/server_token` | ntfy token (`tk_...`) bound to `server` user | `ntfy-server.yml` (`auth-tokens`) + host alert scripts |
+| `/vixygrey-server/stalwart/admin_password` | Stalwart admin/recovery password | Stalwart declarative apply (`plan.ndjson`) |
+| `/vixygrey-server/stalwart/api_key` | Stalwart management API key for backup & plan apply | `bootstrap.sh`, `backup-to-s3.sh` |
+| `/vixygrey-server/stalwart/ses_smtp_user` | `ses-smtp-relay` IAM access key ID | `/etc/vixygrey-server/secrets/stalwart.env` |
+| `/vixygrey-server/stalwart/ses_smtp_password` | Region-derived SigV4 SES SMTP password | `/etc/vixygrey-server/secrets/stalwart.env` |
+| `/vixygrey-server/stalwart/s3_access_key` | Optional `stalwart-s3` key ID (ADR-0009) | `/etc/vixygrey-server/secrets/stalwart.env` |
+| `/vixygrey-server/stalwart/s3_secret_key` | Optional `stalwart-s3` secret key (ADR-0009) | `/etc/vixygrey-server/secrets/stalwart.env` |
+| `/vixygrey-server/stalwart/acme_access_key` | Optional `stalwart-acme` key ID (ADR-0002) | `/etc/vixygrey-server/secrets/stalwart.env` |
+| `/vixygrey-server/stalwart/acme_secret_key` | Optional `stalwart-acme` secret key (ADR-0002) | `/etc/vixygrey-server/secrets/stalwart.env` |
+| `/vixygrey-server/sftpgo/admin_password` | SFTPGo first-run admin password | `/etc/vixygrey-server/secrets/sftpgo.env` |
+| `/vixygrey-server/sftpgo/smtp_password` | SFTPGo internal SMTP password | SFTPGo env + Stalwart `plan.ndjson` |
+| `/vixygrey-server/freshrss/admin_password` | FreshRSS first-run admin password | First-run provisioning |
+| `/vixygrey-server/linkding/superuser_password` | Linkding superuser password (`LD_SUPERUSER_PASSWORD`) | `/etc/vixygrey-server/secrets/linkding.env` |
+| `/vixygrey-server/syncthing/gui_password_bcrypt` | Syncthing GUI bcrypt password | `/etc/vixygrey-server/config/syncthing/config.xml` |
+| `/vixygrey-server/ente/db_password` | Postgres `ente` user password | `postgres.env` + `museum.yaml` |
+| `/vixygrey-server/ente/key_encryption` | Ente 32-byte base64 encryption key | `/etc/vixygrey-server/secrets/museum.yaml` |
+| `/vixygrey-server/ente/key_hash` | Ente 64-byte base64 hash key | `/etc/vixygrey-server/secrets/museum.yaml` |
+| `/vixygrey-server/ente/jwt_secret` | Ente 32-byte base64 JWT secret | `/etc/vixygrey-server/secrets/museum.yaml` |
+| `/vixygrey-server/ente/smtp_password` | Ente internal SMTP password | `museum.yaml` + Stalwart `plan.ndjson` |
+| `/vixygrey-server/ssh/host_ed25519_key` | Persisted host SSH Ed25519 private key | `/etc/ssh/ssh_host_ed25519_key` |
 
 #### Scoped IAM Users
 
-1. `ses-smtp-relay` (`iam.User`):
-   - Always created.
-   - Inline policy permitting `ses:SendRawEmail` and `ses:SendEmail` scoped to `arn:aws:ses:${sesRegion}:${account}:identity/${domainName}`.
-2. Optional fallback users (created only if `createEnteS3IamUser` or `createStalwartIamUsers` is enabled in `config.json` per ADR-0002, ADR-0003, ADR-0009):
-   - `ente-s3`: S3 R/W on `<domain>-ente-photos` only.
-   - `stalwart-acme`: Route 53 DNS-01 `_acme-challenge.*` TXT permissions only.
-   - `stalwart-s3`: S3 R/W on `<domain>-mail-blobs` only.
+- `ses-smtp-relay`: Always created. Inline policy permitting `ses:SendRawEmail` and `ses:SendEmail` on `arn:aws:ses:${sesRegion}:${account}:identity/${domainName}`. Access keys are created outside CloudFormation by `scripts/seed-secrets.sh`, which derives the region-specific SigV4 SES SMTP password and uploads both to SSM.
+- Optional single-purpose fallback users (feature-flagged per ADR-0002, ADR-0003, ADR-0009): `stalwart-s3` (R/W on `${bucketPrefix}-mail-blobs`), `stalwart-acme` (condition-scoped Route 53 `_acme-challenge.*` TXT), `ente-s3` (R/W on `${bucketPrefix}-ente-photos`).
 
 ### 2.6 `ConfigBundleConstruct` (`cdk/lib/constructs/config-bundle.ts`)
 
-- Packages `path.join(__dirname, '../../../host')` using `s3_assets.Asset`.
-- Exposes `asset.s3BucketName`, `asset.s3ObjectKey`, and `asset.assetHash`.
-- Calls `asset.grantRead(instanceRole)`.
-- Attaches `asset.assetHash` as a tag (`SelfhostConfigBundleHash`) on the EC2 instance so operators can inspect the deployed bundle revision in AWS Console/CLI without replacing the instance.
+- Packages `host/` as an `s3_assets.Asset` and grants read to `EC2-VixygreyServer-Role`.
+- Writes `s3://${asset.s3BucketName}/${asset.s3ObjectKey}` to SSM `StringParameter` `/vixygrey-server/bundle/s3-uri` and writes non-secret host metadata (including `SRV_VOLUME_ID` and `SERVICE_HOSTNAMES`) to `/vixygrey-server/config/host-env`.
+- **Non-replacing config deploys:** Because UserData never interpolates `asset.s3ObjectKey` or `asset.assetHash`, edits under `host/` never modify the LaunchTemplate or replace the EC2 instance. An optional `AwsCustomResource` (or operator command `scripts/deploy-host.sh`) invokes `ssm:SendCommand` (`AWS-RunShellScript`) on the running instance to pull `/vixygrey-server/bundle/s3-uri` and run `/opt/vixygrey-server/host/bootstrap.sh`.
 
 ### 2.7 `ComputeConstruct` (`cdk/lib/constructs/compute.ts`)
 
-#### IAM Instance Role (`EC2-SelfHosted-Role`)
+#### IAM Instance Role (`EC2-VixygreyServer-Role`)
 
-1. **Managed Policy:** `AmazonSSMManagedInstanceCore` (break-glass SSM Session Manager and Run Command).
+1. **Managed Policy:** `AmazonSSMManagedInstanceCore`.
 2. **Primary S3 Buckets Read/Write:**
-   - `Effect: Allow`
-   - `Action: ['s3:GetObject', 's3:PutObject', 's3:DeleteObject', 's3:AbortMultipartUpload']` on `arn:aws:s3:::<bucket>/*` for `cloud-drive`, `ente-photos`, `mail-blobs`, `ec2-backups`.
-   - `Action: ['s3:ListBucket', 's3:ListBucketMultipartUploads', 's3:GetBucketLocation']` on the four bucket ARNs.
+   - `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload` on the four primary bucket `/*` ARNs.
+   - `s3:ListBucket`, `s3:ListBucketMultipartUploads`, `s3:GetBucketLocation` on the four primary bucket ARNs.
 3. **Explicit S3 Version-Purge and Tamper Deny:**
-   - `Effect: Deny`
-   - `Action: ['s3:DeleteObjectVersion', 's3:PutBucketVersioning', 's3:PutLifecycleConfiguration', 's3:PutBucketPolicy', 's3:DeleteBucket']`
-   - `Resource`: all four primary bucket ARNs and `/*` object ARNs.
-4. **SSM Parameter Store Secrets:**
-   - `Effect: Allow`
-   - `Action: ['ssm:GetParameter', 'ssm:GetParameters', 'ssm:GetParametersByPath']` on `arn:aws:ssm:${region}:${account}:parameter/selfhost/*`.
-   - `Action: ['kms:Decrypt']` on `*` with condition `kms:ViaService = ssm.${region}.amazonaws.com`.
+   - `Effect: Deny` for `s3:DeleteObjectVersion`, `s3:PutBucketVersioning`, `s3:PutLifecycleConfiguration`, `s3:PutBucketPolicy`, `s3:DeleteBucket` on the four primary bucket ARNs and `/*`.
+4. **SSM Parameter Store Secrets (dual-ARN grant):**
+   - `ssm:GetParameter`, `ssm:GetParameters`, `ssm:GetParametersByPath` on **both**:
+     - `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server`
+     - `arn:aws:ssm:${region}:${account}:parameter/vixygrey-server/*`
+   - `kms:Decrypt` on `*` conditioned on `kms:ViaService = ssm.${region}.amazonaws.com`.
 5. **Route 53 ACME DNS-01 (ADR-0002):**
-   - `Effect: Allow`
-   - `Action: ['route53:ChangeResourceRecordSets']` on `arn:aws:route53:::hostedzone/${hostedZoneId}` with conditions:
+   - `route53:ChangeResourceRecordSets` on `arn:aws:route53:::hostedzone/${hostedZoneId}` with:
      - `ForAllValues:StringLike`: `{ 'route53:ChangeResourceRecordSetsNormalizedRecordNames': ['_acme-challenge.*'] }`
      - `ForAllValues:StringEquals`: `{ 'route53:ChangeResourceRecordSetsRecordTypes': ['TXT'] }`
-   - `Action: ['route53:GetChange', 'route53:ListResourceRecordSets']` on `*` / hosted zone ARN, plus `route53:ListHostedZonesByName` on `*`.
-6. **CloudWatch Custom Heartbeat Metric:**
-   - `Effect: Allow`
-   - `Action: ['cloudwatch:PutMetricData']` on `*` with condition `StringEquals: { 'cloudwatch:namespace': 'SelfHost' }`.
+   - `route53:GetChange`, `route53:ListResourceRecordSets` on the hosted zone, plus `route53:ListHostedZonesByName` on `*`.
+6. **CloudWatch Custom Metrics:**
+   - `cloudwatch:PutMetricData` on `*` conditioned on `cloudwatch:namespace = VixygreyServer`.
+7. **Zero Bedrock permissions:** `EC2-VixygreyServer-Role` has no `bedrock:*` grants (ADR-0004).
 
-#### Launch Template, Instance, and `/srv` Data Volume
+#### Launch Template, Instance, `/srv` Volume, and Constant UserData
 
-- **Launch Template (`ec2.LaunchTemplate`):**
-  - `instanceType: ec2.InstanceType.of(ec2.InstanceClass.T4G, ec2.InstanceSize.MEDIUM)`
-  - `machineImage: ec2.MachineImage.fromSsmParameter('/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id')`
-  - `requireImdsv2: true`
-  - `httpPutResponseHopLimit: 2`
-  - `creditSpecification: ec2.CpuCredits.UNLIMITED`
-  - `blockDevices`: root `/dev/sda1`, 20 GB `gp3`, encrypted, `deleteOnTermination: true`.
-- **Dedicated `/srv` Data Volume (`ec2.Volume` + `ec2.CfnVolumeAttachment`):**
-  - 40 GB `gp3`, encrypted, in the single VPC availability zone, `removalPolicy: cdk.RemovalPolicy.RETAIN`.
-  - Tagged with `SelfhostVolume: srv-data` and `DlmSnapshot: daily` (targeted by DLM in `MonitoringConstruct`).
-  - Attached to the instance as `/dev/sdf` (exposed in Ubuntu 24.04 Nitro as `/dev/nvme1n1`).
-- **UserData Loader (`< 2 KB`):**
+- **Launch Template:** `t4g.medium`, Ubuntu 24.04 ARM64 SSM AMI, `requireImdsv2: true`, `httpPutResponseHopLimit: 2`, `creditSpecification: UNLIMITED`, encrypted 20 GB `gp3` root volume (`/dev/sda1`, `deleteOnTermination: true`).
+- **Standalone `/srv` Data Volume (`ec2.Volume` + `ec2.CfnVolumeAttachment`):** 40 GB `gp3`, encrypted, `RemovalPolicy.RETAIN`, tagged `Name: vixygrey-server-srv` and `DlmSnapshot: daily`, attached at `/dev/sdf`. Its volume ID (`vol-...`) is exported into `/vixygrey-server/config/host-env` so `bootstrap.sh` resolves `/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_vol<id-without-hyphen>` deterministically.
+- **Constant UserData Loader (`< 2 KB`, never changes across `host/` edits):**
   ```bash
   #!/usr/bin/env bash
   set -euo pipefail
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq unzip jq curl ca-certificates
+  apt-get install -y -qq unzip jq curl gnupg ca-certificates
+
+  # Install AWS CLI v2 ARM64 with official PGP signature verification
   if ! command -v aws >/dev/null 2>&1; then
+    AWS_CLI_GPG_FPR="FB5DB77FD5C118B80511ADA8A6310ACC4672475C"
     curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip" -o /tmp/awscliv2.zip
+    curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-aarch64.zip.sig" -o /tmp/awscliv2.zip.sig
+    gpg --batch --keyserver hkps://keys.openpgp.org --recv-keys "${AWS_CLI_GPG_FPR}" \
+      || gpg --batch --keyserver hkps://keyserver.ubuntu.com --recv-keys "${AWS_CLI_GPG_FPR}"
+    gpg --batch --verify /tmp/awscliv2.zip.sig /tmp/awscliv2.zip
     unzip -q -o /tmp/awscliv2.zip -d /tmp
     /tmp/aws/install --update
-    rm -rf /tmp/aws /tmp/awscliv2.zip
+    rm -rf /tmp/aws /tmp/awscliv2.zip /tmp/awscliv2.zip.sig
   fi
-  mkdir -p /opt/selfhost
-  aws s3 cp "s3://${ASSET_BUCKET}/${ASSET_KEY}" /opt/selfhost/bundle.zip --region "${AWS_REGION}"
-  unzip -q -o /opt/selfhost/bundle.zip -d /opt/selfhost/host
-  chmod +x /opt/selfhost/host/bootstrap.sh
-  DOMAIN_NAME="${DOMAIN_NAME}" AWS_REGION="${AWS_REGION}" SES_REGION="${SES_REGION}" \
-    HOSTED_ZONE_ID="${HOSTED_ZONE_ID}" /opt/selfhost/host/bootstrap.sh
+
+  IMDS_TOKEN="$(curl -fsS -X PUT "http://169.254.169.254/latest/api/token" -H "X-aws-ec2-metadata-token-ttl-seconds: 21600")"
+  AWS_REGION="$(curl -fsS -H "X-aws-ec2-metadata-token: ${IMDS_TOKEN}" http://169.254.169.254/latest/meta-data/placement/region)"
+
+  BUNDLE_URI="$(aws ssm get-parameter --region "${AWS_REGION}" --name /vixygrey-server/bundle/s3-uri --query 'Parameter.Value' --output text)"
+  mkdir -p /opt/vixygrey-server/host
+  aws s3 cp "${BUNDLE_URI}" /opt/vixygrey-server/bundle.zip --region "${AWS_REGION}"
+  unzip -q -o /opt/vixygrey-server/bundle.zip -d /opt/vixygrey-server/host
+  chmod +x /opt/vixygrey-server/host/bootstrap.sh
+  /opt/vixygrey-server/host/bootstrap.sh
   ```
 
 ### 2.8 `DnsMailConstruct` (`cdk/lib/constructs/dns-mail.ts`)
 
-- Looks up the existing public zone via `route53.HostedZone.fromLookup(this, 'Zone', { domainName })`.
-- **A Records (`TTL: 300s` -> Elastic IP):**
-  - `mail`, `git`, `files`, `photos`, `photos-api`, `albums`, `ntfy`, `rss`, `links`, `autoconfig`.
-- **Mail Routing & Policy Records:**
-  - Apex `MX`: priority `10`, host `mail.${domainName}`.
-  - Apex `TXT` (SPF): `"v=spf1 include:amazonses.com -all"`.
-  - `_dmarc.${domainName}` `TXT`: `"v=DMARC1; p=none; rua=mailto:dmarc@${domainName}; adkim=s; aspf=r"` (configurable to `p=quarantine` after warm-up).
-- **Discovery SRV Records:**
-  - `_caldavs._tcp.${domainName}` -> `0 1 443 mail.${domainName}`
-  - `_carddavs._tcp.${domainName}` -> `0 1 443 mail.${domainName}`
-  - `_imaps._tcp.${domainName}` -> `0 1 993 mail.${domainName}`
-  - `_submissions._tcp.${domainName}` -> `0 1 465 mail.${domainName}`
-- **Amazon SES Identity (`ses.EmailIdentity`):**
-  - `identity: ses.Identity.publicHostedZone(zone)` (automatically publishes the 3 Easy DKIM CNAME records and `bounce.${domainName}` MX + SPF TXT records).
-  - `mailFromDomain: `bounce.${domainName}``
-  - `mailFromBehaviorOnMxFailure: ses.MailFromBehaviorOnMxFailure.USE_DEFAULT_VALUE`
+- Looks up the existing zone via `route53.HostedZone.fromLookup(this, 'Zone', { domainName })`.
+- **Phase 1 (Always provisioned):** Creates `A` records (`TTL: 300s` -> Elastic IP) for every hostname in `config.serviceHostnames` (`mail`, `git`, `files`, `photos`, `photos-api`, `albums`, `ntfy`, `rss`, `links`, `autoconfig`) so Phase 1 Caddy ACME (`git.`, `ntfy.`) works immediately.
+- **Phase 2 (when `enableMailDnsRecords: true`):**
+  - Apex `MX`: `10 mail.${domainName}`
+  - Apex `TXT` (SPF): `"v=spf1 include:amazonses.com -all"`
+  - `_dmarc.${domainName}` `TXT`: `"v=DMARC1; p=${dmarcPolicy}; rua=mailto:dmarc@${domainName}; adkim=s; aspf=r"`
+  - Discovery `SRV` records: `_caldavs._tcp`, `_carddavs._tcp` (`0 1 443 mail.${domainName}`), `_imaps._tcp` (`0 1 993 mail.${domainName}`), `_submissions._tcp` (`0 1 465 mail.${domainName}`).
+  - `ses.EmailIdentity` for `ses.Identity.publicHostedZone(zone)` with `mailFromDomain: bounce.${domainName}` (auto-publishes 3 Easy DKIM CNAMEs + `bounce.` MX & SPF TXT).
 
 ### 2.9 `MonitoringConstruct` (`cdk/lib/constructs/monitoring.ts`)
 
-- **Alert SNS Topic:** `sns.Topic` with `sns_subscriptions.EmailSubscription(config.alertEmail)`.
+- **SNS Alert Topic:** Subscribes `config.alertEmail`.
 - **CloudWatch Alarms:**
-  1. `SystemStatusAlarm`: metric `AWS/EC2` `StatusCheckFailed_System` (period 1 min, evaluationPeriods 2, threshold >= 1). Actions: `new cw_actions.Ec2Action(cw_actions.Ec2InstanceAction.RECOVER)` and `new cw_actions.SnsAction(alertTopic)`.
-  2. `InstanceStatusAlarm`: metric `AWS/EC2` `StatusCheckFailed_Instance` (period 1 min, evaluationPeriods 3, threshold >= 1). Action: `SnsAction(alertTopic)`.
-  3. `CpuSurplusAlarm`: metric `AWS/EC2` `CPUSurplusCreditsCharged` (period 5 min, evaluationPeriods 1, threshold > 0). Action: `SnsAction(alertTopic)`.
-  4. `BackupHeartbeatAlarm`: metric `SelfHost` `BackupSuccess` (`statistic: 'Maximum'`, period 26 hours, evaluationPeriods 1, threshold < 1, `treatMissingData: cloudwatch.TreatMissingData.BREACHING`). Action: `SnsAction(alertTopic)`.
-- **DLM Snapshot Policy (`dlm.CfnLifecyclePolicy`):**
-  - Targets volumes tagged `DlmSnapshot: daily`.
-  - Runs daily at `04:00 UTC` (45 minutes after nightly restic backup), retaining `7` snapshots.
+  1. `SystemStatusAlarm`: `StatusCheckFailed_System` (period 1 min, eval 2, >= 1) -> EC2 `RECOVER` action + SNS.
+  2. `InstanceStatusAlarm`: `StatusCheckFailed_Instance` (period 1 min, eval 3, >= 1) -> SNS.
+  3. `CpuSurplusAlarm`: `CPUSurplusCreditsCharged` (period 5 min, eval 1, > 0) -> SNS.
+  4. `BackupHeartbeatAlarm`: `VixygreyServer` / `BackupSuccess` (`Maximum`, period 26 h, eval 1, < 1, `TreatMissingData.BREACHING`) -> SNS.
+- **DLM Daily Snapshot Policy:** Targets `DlmSnapshot: daily` (`/srv` volume), runs at `04:00 UTC`, retains `7` snapshots.
 
 ### 2.10 `BudgetsConstruct` (`cdk/lib/constructs/budgets.ts`)
 
-1. `MonthlyTotalCostBudget` (`budgets.CfnBudget`):
-   - `budgetType: 'COST'`, `timeUnit: 'MONTHLY'`, limit `config.monthlyCostBudgetUsd` (`$50`).
-   - Notifications to `alertEmail` at `80%` `ACTUAL` and `100%` `FORECASTED`.
-2. `MonthlyDataTransferOutBudget` (`budgets.CfnBudget`):
-   - `budgetType: 'USAGE'`, `timeUnit: 'MONTHLY'`, limit `100` `GB`, filtered on `UsageType:DataTransfer-Out-Bytes`.
-   - Notifications to `alertEmail` at `70%` (`70 GB`) and `90%` (`90 GB`) `ACTUAL`.
-3. `MonthlyBedrockCostBudget` (`budgets.CfnBudget`):
-   - `budgetType: 'COST'`, `timeUnit: 'MONTHLY'`, limit `config.monthlyBedrockBudgetUsd`, filtered on `Service: Amazon Bedrock`.
-   - Notifications to `alertEmail` at `80%` `ACTUAL` and `100%` `FORECASTED`.
+1. **`MonthlyTotalCostBudget` (`COST`):** Limit `config.monthlyCostBudgetUsd` (`$50`), alerts `alertEmail` at `80%` `ACTUAL` and `100%` `FORECASTED`.
+2. **`MonthlyDataTransferOutBudget` (`USAGE`):** Limit `100 GB`, filtered using `UsageTypeGroup` internet egress groups (`EC2: Data Transfer - Internet (Out)`, `S3: Data Transfer - Internet (Out)`) rather than unprefixed `DataTransfer-Out-Bytes`, alerting at `70%` (`70 GB`) and `90%` (`90 GB`) `ACTUAL`.
+3. **`MonthlyBedrockMarketplaceCostBudget` (`COST`):** Limit `config.monthlyBedrockBudgetUsd`, covering third-party model charges billed via AWS Marketplace (`BillingEntity: ['AWS Marketplace']`) alongside `Service: ['Amazon Bedrock']` (or two paired filters / Cost Category so Anthropic Claude spend is never missed), alerting at `50%`, `80%`, and `100%` `ACTUAL` + `100%` `FORECASTED`.
+4. **AWS AI Cost Budget (Deploy Runbook + Optional Custom Resource / CLI):** Configures an account-level AWS **AI Cost Budget** (`PublicOnDemandCost`, `Bedrock: Inference Model (Token)`, **All models**, zero additional filters) notifying the SNS alert topic within minutes of usage, with **Block Bedrock requests (SCP)** enabled when deployed in an AWS Organizations member account.
 
 ---
 
@@ -331,54 +315,61 @@ All secrets live outside CDK under `/selfhost/*` as `SecureString` parameters cr
 
 ### 3.1 Idempotent Bootstrap Pipeline (`host/bootstrap.sh`)
 
-`host/bootstrap.sh` runs at first boot via UserData and on subsequent config updates via SSH or SSM Run Command. It writes persistent environment parameters (`DOMAIN_NAME`, `AWS_REGION`, `SES_REGION`, `HOSTED_ZONE_ID`, `PRIVATE_IP`) to `/etc/selfhost/host.env` so re-runs require no arguments.
+`bootstrap.sh` fetches `/vixygrey-server/config/host-env` from SSM, resolves the primary uplink interface (`ip -o -4 route show to default | awk '{print $5; exit}'`) and primary ENI private IP (`IMDSv2 local-ipv4`), writes `/etc/vixygrey-server/host.env`, and executes 10 idempotent stages:
 
-1. **Stage 1: Package Installation**
-   - Installs `podman`, `uidmap`, `slirp4netns`, `aardvark-dns`, `netavark`, `wireguard-tools`, `nftables`, `restic`, `sqlite3`, `zstd`, `jq`, `gettext-base` (`envsubst`), `unattended-upgrades`, `apt-listchanges`.
-2. **Stage 2: `/srv` Data Volume and 2 GiB Swap Setup**
-   - Resolves the secondary 40 GB EBS block device (`/dev/nvme1n1` or `/dev/sdf`).
-   - Checks `blkid`: formats with `mkfs.ext4 -L selfhost-srv` **only if no filesystem header exists** (`blkid` returns non-zero).
-   - Adds `LABEL=selfhost-srv /srv ext4 defaults,noatime,nofail 0 2` to `/etc/fstab` and mounts `/srv`.
-   - Creates `/swapfile` (2 GiB, `chmod 0600`, `mkswap`, `swapon`) if not already active, and persists `/swapfile none swap sw 0 0` in `/etc/fstab` with `vm.swappiness=10`.
-3. **Stage 3: Persistent Directory Tree under `/srv`**
-   - Creates `/srv/{caddy/data,caddy/config,blocky,forgejo,ntfy,stalwart,sftpgo,ente/postgres,ente/config,freshrss,linkding,syncthing,_dumps}` and `/etc/selfhost/secrets` (`chmod 0700`).
-   - Sets container-expected UID/GID ownership (e.g., `1000:1000` for Forgejo/SFTPGo/Syncthing, `70:70` for Postgres alpine, `33:33` or `www-data` for FreshRSS/Linkding).
-4. **Stage 4: Kernel Sysctl and Unattended Upgrades**
-   - Installs `/etc/sysctl.d/99-selfhost.conf` (`net.ipv4.ip_forward = 1`, `net.ipv4.conf.all.src_valid_mark = 1`, `vm.swappiness = 10`) and runs `sysctl --system`.
-   - Configures `/etc/apt/apt.conf.d/50unattended-upgrades` with `Unattended-Upgrade::Automatic-Reboot "true";` and `Unattended-Upgrade::Automatic-Reboot-Time "04:30";`.
-5. **Stage 5: Secret Rendering from SSM Parameter Store**
-   - Fetches `/selfhost/*` parameters via `aws ssm get-parameters-by-path --path /selfhost --recursive --with-decryption`.
-   - Writes `0600 root:root` secret environment and config files into `/etc/selfhost/secrets/`:
-     - `forgejo.env` (`FORGEJO__security__SECRET_KEY`, `FORGEJO__security__INTERNAL_TOKEN`, `FORGEJO__mailer__PASSWD`)
-     - `ntfy-alert.env` (`NTFY_TOKEN`)
-     - `stalwart.env` (`SES_SMTP_USER`, `SES_SMTP_PASSWORD`, `STALWART_ADMIN_SECRET`)
-     - `sftpgo.env` (`SFTPGO_SMTPSERVER__PASSWORD`)
-     - `postgres.env` (`POSTGRES_PASSWORD`)
-     - `restic.password` (raw restic repository password)
-   - Renders `.tmpl` files (`wg0.conf.tmpl`, `Caddyfile.tmpl`, `blocky/config.yml.tmpl`, `forgejo/app.ini.tmpl`, `ntfy/server.yml.tmpl`, `stalwart/config.toml.tmpl`, `sftpgo/sftpgo.json.tmpl`, `ente/museum.yaml.tmpl`) using `envsubst` with an explicit variable list.
-6. **Stage 6: WireGuard Activation (`wg0`)**
-   - Installs `/etc/wireguard/wg0.conf` (`chmod 0600`).
-   - Enables and starts `wg-quick@wg0.service` (or runs `wg syncconf wg0` if already active so connected peers are not dropped).
-7. **Stage 7: Host SSH Binding to `10.8.0.1:22`**
-   - Because Ubuntu 24.04 uses socket-activated `ssh.socket` by default, `bootstrap.sh` disables `ssh.socket`, installs `/etc/ssh/sshd_config.d/10-selfhost.conf` (`ListenAddress 10.8.0.1`, `Port 22`, `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin no`), and adds a systemd drop-in `/etc/systemd/system/ssh.service.d/override.conf` with `After=wg-quick@wg0.service` and `Requires=wg-quick@wg0.service`.
-   - Restarts `ssh.service`, freeing `<private-ip>:22` for Forgejo.
-8. **Stage 8: Host Firewall (`nftables`)**
-   - Installs `/etc/nftables.d/selfhost.nft`, ensures `/etc/nftables.conf` includes it without flushing Podman's `netavark` tables (`table inet selfhost` is flushed and reloaded in isolation), and enables `nftables.service`.
-9. **Stage 9: Podman Quadlets and Systemd Timers**
-   - Copies `host/quadlets/*.{network,container}` to `/etc/containers/systemd/`.
-   - Copies `host/systemd/*.{service,timer}` to `/etc/systemd/system/` and `host/sbin/backup-to-s3.sh` to `/usr/local/sbin/backup-to-s3.sh` (`chmod 0750`).
-   - Runs `systemctl daemon-reload`.
-   - Starts `selfhosted-network.service` and active phase Quadlet units, and enables `podman-auto-update.timer`, `restic-backup.timer`, `disk-check.timer`, `cert-check.timer`, and `podman-prune.timer`.
+1. **Stage 1: Packages & Time Sync (Chrony)**
+   - Installs `podman`, `uidmap`, `slirp4netns`, `aardvark-dns`, `netavark`, `wireguard-tools`, `nftables`, `restic`, `sqlite3`, `zstd`, `jq`, `gettext-base`, `chrony`, `unattended-upgrades`, `apt-listchanges`.
+   - Configures `/etc/chrony/sources.d/amazon-time-sync.sources` with `server 169.254.169.123 prefer iburst minpoll 4 maxpoll 4`, restarts `chrony`, and verifies synchronization.
+   - Explicitly disables `podman-auto-update.timer` (`systemctl disable --now podman-auto-update.timer`, ADR-0017).
+2. **Stage 2: Deterministic `/srv` Volume Mount & 2 GiB Swap**
+   - Resolves the attached 40 GB EBS volume deterministically via `/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${SRV_VOLUME_ID//-}` (waits up to 30 s for udev symlink).
+   - Formats with `mkfs.ext4 -L vixygrey-srv` **only if `blkid` finds no existing filesystem**.
+   - Persists `LABEL=vixygrey-srv /srv ext4 defaults,noatime,nofail 0 2` in `/etc/fstab` and mounts `/srv`.
+   - Creates 2 GiB `/swapfile` (`chmod 0600`, `mkswap`, `swapon`) if absent.
+3. **Stage 3: State vs Config Directory Separation**
+   - **Stateful data (`/srv` only):** `/srv/{caddy/data,caddy/config,forgejo,ntfy,stalwart/etc,stalwart/data,sftpgo,ente/postgres,freshrss,linkding,syncthing,_dumps}`.
+   - **Rebuildable rendered configs (`/etc/vixygrey-server/config`):** `/etc/vixygrey-server/config/{caddy,blocky,forgejo,ntfy,stalwart,sftpgo,syncthing,restic}` (`chmod 0755`).
+   - **Secrets (`/etc/vixygrey-server/secrets`):** `chmod 0700 root:root`.
+   - Applies container UID/GID ownership (e.g., `1000:1000` for Forgejo rootless, SFTPGo, Syncthing; `2000:2000` for Stalwart 1.x; `70:70` for Postgres Alpine).
+4. **Stage 4: Sysctl, Journald Privacy Cap, and Unattended Upgrades**
+   - Installs `/etc/sysctl.d/99-vixygrey-server.conf` (`net.ipv4.ip_forward = 1`, `net.ipv4.conf.all.src_valid_mark = 1`, `vm.swappiness = 10`).
+   - Installs `/etc/systemd/journald.conf.d/10-vixygrey-server.conf` (`SystemMaxUse=256M`, `MaxRetentionSec=14d`) and reloads `systemd-journald`.
+   - Configures `unattended-upgrades` with `Automatic-Reboot "true"` and `Automatic-Reboot-Time "05:30"` (well outside the `03:15` backup and `04:00` DLM snapshot windows).
+5. **Stage 5: Secret Fetching & Template Rendering**
+   - Fetches `/vixygrey-server` recursively from SSM (`--path /vixygrey-server --recursive --with-decryption`).
+   - Writes `0600 root:root` secret files under `/etc/vixygrey-server/secrets/` (`restic.password`, `forgejo.env`, `ntfy-alert.env`, `ntfy-server.yml`, `stalwart.env`, `sftpgo.env`, `linkding.env`, `postgres.env`, `museum.yaml`).
+   - Generates Blocky `customDNS.mapping` dynamically from `SERVICE_HOSTNAMES` in `host.env` (single source of truth matching Route 53) and renders all `.tmpl` config files into `/etc/vixygrey-server/config/`.
+6. **Stage 6: WireGuard (`wg0`)**
+   - Renders `/etc/wireguard/wg0.conf` (`0600 root:root`).
+   - If `wg0` is already up, reloads peers in place with `wg syncconf wg0 <(wg-quick strip wg0)` so active admin sessions never drop; otherwise runs `systemctl enable --now wg-quick@wg0.service`.
+7. **Stage 7: Host `sshd` Rebind to `10.8.0.1:22`**
+   - Disables Ubuntu 24.04 socket activation (`systemctl disable --now ssh.socket`), installs `/etc/ssh/sshd_config.d/10-vixygrey-server.conf` (`ListenAddress 10.8.0.1`, `Port 22`, key-only auth, `PermitRootLogin no`), installs `ssh.service` drop-in ordering `After=wg-quick@wg0.service` and `Requires=wg-quick@wg0.service`, optionally restores persisted Ed25519 host key from SSM, and enables `ssh.service`.
+8. **Stage 8: Isolated Host Firewall (`nftables`)**
+   - Renders `host/nftables/selfhost.nft.tmpl` (interpolating `${UPLINK_IFACE}`) to `/etc/nftables.d/vixygrey-server.nft`.
+   - Replaces `/etc/nftables.conf` so it **never** executes a global `flush ruleset` — it only includes `/etc/nftables.d/vixygrey-server.nft`, which deletes and recreates `table inet vixygrey_server` alone, leaving Podman/netavark's `netavark` table untouched across reloads and restarts.
+9. **Stage 9: Render and Install Podman Quadlets (with Forgejo Drop-in)**
+   - Copies static `host/quadlets/*.{network,container}` to `/etc/containers/systemd/`.
+   - Renders any `host/quadlets/*.tmpl` files with explicit `envsubst` variable lists (never leaving literal `${...}` in Quadlets).
+   - Renders `/etc/containers/systemd/forgejo.container.d/10-publish.conf` with `PublishPort=${PRIVATE_IP}:22:2222/tcp` so private IP changes on instance replacement are handled cleanly.
+   - Runs `/usr/libexec/podman/quadlet -dryrun` as a pre-reload sanity check, then `systemctl daemon-reload` and starts active phase units.
+10. **Stage 10: Systemd Maintenance & Health Timers**
+    - Installs `host/systemd/*.{service,timer}` and `host/sbin/*.sh`, enables `restic-backup.timer`, `disk-check.timer`, `cert-check.timer`, and `podman-prune.timer`.
 
-### 3.2 Host Firewall Specification (`host/nftables/selfhost.nft`)
+### 3.2 Host Firewall Specification (`host/nftables/selfhost.nft.tmpl`)
 
-To avoid wiping dynamic container rules created by Podman 4.9 / netavark, `selfhost.nft` creates and flushes only its own `table inet selfhost`:
-
+`/etc/nftables.conf` contains strictly:
 ```nft
-table inet selfhost
-delete table inet selfhost
+#!/usr/sbin/nft -f
+# Intentionally omits global "flush ruleset" so Podman/netavark tables survive reload.
+include "/etc/nftables.d/vixygrey-server.nft"
+```
 
-table inet selfhost {
+`/etc/nftables.d/vixygrey-server.nft` (rendered from template with `${UPLINK_IFACE}`):
+```nft
+table inet vixygrey_server
+delete table inet vixygrey_server
+
+table inet vixygrey_server {
     chain input {
         type filter hook input priority 0; policy drop;
 
@@ -386,20 +377,17 @@ table inet selfhost {
         ct state invalid drop
         iifname "lo" accept
 
-        # Trust WireGuard VPN peers (10.8.0.0/24) for SSH, Blocky DNS, Syncthing, and Caddy admin
+        # WireGuard VPN peers (10.8.0.0/24) for host sshd, Blocky DNS, Syncthing, and Caddy admin
         iifname "wg0" ip saddr 10.8.0.0/24 accept
 
-        # Trust Podman container bridge for local DNS / host callbacks
-        iifname "podman*" accept
+        # Podman containers: ONLY internal aardvark-dns on the bridge gateway (no access to host sshd or 10.8.0.1)
+        iifname "podman*" ip daddr 10.89.0.1 udp dport 53 accept
+        iifname "podman*" ip daddr 10.89.0.1 tcp dport 53 accept
 
-        # Public UDP: WireGuard
-        iifname != "wg0" udp dport 51820 accept
+        # Public host-served port: WireGuard UDP 51820 only (all TCP public services are DNAT'd containers handled in forward)
+        iifname "${UPLINK_IFACE}" udp dport 51820 accept
 
-        # Public TCP: Forgejo SSH (22) with brute-force rate limit, Mail (25,465,587,993), Web (80,443)
-        iifname != "wg0" tcp dport 22 ct state new limit rate 15/minute burst 30 packets accept
-        iifname != "wg0" tcp dport { 25, 80, 443, 465, 587, 993 } accept
-
-        # ICMP essentials
+        # Essential ICMP
         ip protocol icmp icmp type { echo-request, destination-unreachable, time-exceeded } limit rate 10/second accept
     }
 
@@ -409,17 +397,22 @@ table inet selfhost {
         ct state established,related accept
         ct state invalid drop
 
-        # VPN client egress to Internet and container bridge traffic
-        iifname "wg0" accept
+        # Public inbound TCP to published Podman containers (netavark DNATs in prerouting -> enters forward)
+        iifname "${UPLINK_IFACE}" ct status dnat ct original proto-dst { 25, 80, 443, 465, 587, 993 } accept
+        iifname "${UPLINK_IFACE}" ct status dnat ct original proto-dst 22 ct state new limit rate 15/minute burst 30 packets accept
+
+        # VPN peers: egress to Internet and access to published containers (e.g. Caddy on 10.8.0.1:443)
+        iifname "wg0" ip saddr 10.8.0.0/24 accept
+
+        # Container outbound egress (ACME, DoH upstreams, SES relay, S3 gateway endpoint)
         iifname "podman*" accept
-        oifname "podman*" ct state established,related accept
     }
 
     chain postrouting {
         type nat hook postrouting priority srcnat; policy accept;
 
-        # Masquerade VPN client traffic exiting via the primary ENI
-        ip saddr 10.8.0.0/24 oifname != "wg0" masquerade
+        # Masquerade VPN client traffic ONLY when exiting the uplink ENI (NEVER on wg0 or podman*, preserving 10.8.0.x to Caddy)
+        ip saddr 10.8.0.0/24 oifname "${UPLINK_IFACE}" masquerade
     }
 }
 ```
@@ -450,180 +443,72 @@ AllowedIPs = 10.8.0.4/32
 
 ---
 
-## 4. Podman Quadlets and Application Configuration (`host/quadlets/`, `host/config/`)
+## 4. Podman Quadlets, Image Pinning, and Service Configurations
 
-### 4.1 Common Quadlet Contract
+### 4.1 Common Quadlet Contract and Image Pinning Matrix (ADR-0017)
 
-- All web services join `Network=selfhosted.network` defined in `host/quadlets/selfhosted.network`:
+- All web services attach to `selfhosted.network` (`Subnet=10.89.0.0/24`, `Gateway=10.89.0.1`).
+- Every `.container` unit sets `OnFailure=notify-ntfy@%n.service`, `NoNewPrivileges=true`, `DropCapability=ALL`, `PodmanArgs=--memory=<limit>`, `Restart=on-failure`, `RestartSec=5s`, and **omits** `AutoUpdate=registry` and `:Z`.
+- Every `Image=` line pins `<registry>/<repo>:<exact-version>@sha256:<digest>` (resolved at implementation time and kept current by Renovate PRs).
+- Evaluate `UserNS=auto` per container during phase gates so each container gets an isolated host UID range where compatible with bind-mounted `/srv` volumes.
+
+| Service | Quadlet | Image (Pin exact version + `@sha256:...` via Renovate) | Ports / Bind | Mem Cap | Notes |
+|---|---|---|---|---|---|
+| **Caddy** | `caddy.container` | `docker.io/library/caddy:2.11.9-alpine` | `80:80/tcp`, `443:443/tcp` (TCP only) | `64m` | `AddCapability=NET_BIND_SERVICE`; access logs disabled |
+| **Blocky** | `blocky.container` | `ghcr.io/0xerr0r/blocky:v0.38.0` | `10.8.0.1:53:53/udp`, `10.8.0.1:53:53/tcp` | `160m`* | `Requires=wg-quick@wg0.service`; `ReadOnly=true`; tune to `256m` or OISD small after Phase 1 measurement |
+| **Forgejo** | `forgejo.container` + `10-publish.conf` | `codeberg.org/forgejo/forgejo:15.0.12-rootless` | `${PRIVATE_IP}:22:2222/tcp` (drop-in); `:3000` internal | `384m` | UID `1000`, **zero** `AddCapability`, built-in Go SSH on `2222` |
+| **ntfy** | `ntfy.container` | `docker.io/binwiederhier/ntfy:v2.38.4` | `127.0.0.1:2586:80/tcp` (loopback alerts); `:80` internal | `48m` | `ReadOnly=true`; declarative `auth-users`, `auth-access`, `auth-tokens` |
+| **Stalwart** | `stalwart.container` | `docker.io/stalwartlabs/stalwart:v1.2.4` | `25:25`, `465:465`, `587:587`, `993:993` TCP; `:8080` internal | `384m` | `Init=true`, UID/GID `2000`, `/etc/stalwart` + `/var/lib/stalwart`, declarative NDJSON plan, online checkpoint backup |
+| **SFTPGo** | `sftpgo.container` | `docker.io/drakkan/sftpgo:v2.7.6` | `:8080` internal | `128m` | IMDSv2 S3 auth on `${bucketPrefix}-cloud-drive`; WebDAV enabled |
+| **FreshRSS** | `freshrss.container` | `docker.io/freshrss/freshrss:1.31.0` | `:80` internal | `128m` | SQLite `/srv/freshrss`; Google Reader API |
+| **Linkding** | `linkding.container` | `docker.io/sissbruecker/linkding:1.47.0` | `:9090` internal | `192m` | SQLite `/srv/linkding`; `/admin*` VPN-only |
+| **Syncthing** | `syncthing.container` | `docker.io/syncthing/syncthing:2.2.0` | `10.8.0.1:8384:8384/tcp`, `10.8.0.1:22000:22000/tcp` | `192m` | Syncthing 2.x (SQLite); `Requires=wg-quick@wg0.service`; discovery/relays off |
+| **Postgres** | `postgres.container` | `docker.io/library/postgres:16.15-alpine` | `:5432` internal only | `256m` | `/srv/ente/postgres`; `pg_dumpall` nightly |
+| **Ente Server** | `ente-museum.container` | `ghcr.io/ente/server:<exact-tag>` | `:8080` internal | `192m` | Current `ghcr.io/ente/` org; tests IMDSv2 first (ADR-0003) |
+| **Ente Web** | `ente-web.container` | `ghcr.io/ente/web:<exact-tag>` | `:3000`, `:3002` internal | `96m` | Current `ghcr.io/ente/` org; `ENTE_API_ORIGIN=https://photos-api.${DOMAIN_NAME}` |
+
+### 4.2 Blocky Split-Horizon DNS (`blocky.container`, `/etc/vixygrey-server/config/blocky/config.yml`)
+
+- Mounted read-only from `/etc/vixygrey-server/config/blocky/config.yml:/app/config.yml:ro` (no config under `/srv`).
+- `bootstrap.sh` generates `customDNS.mapping` directly from `SERVICE_HOSTNAMES` so every hostname in Route 53 (`mail`, `git`, `files`, `photos`, `photos-api`, `albums`, `ntfy`, `rss`, `links`, `autoconfig`) resolves to `10.8.0.1`.
+- Upstreams: `https://dns.quad9.net/dns-query`, `https://cloudflare-dns.com/dns-query`; bootstrap DNS `9.9.9.9`, `1.1.1.1`.
+- Blocklists: StevenBlack + OISD (`small` or `big` — measure RSS under `podman stats` in Phase 1 and adjust cap/list accordingly).
+
+### 4.3 Caddy Reverse Proxy (`caddy.container`, `/etc/vixygrey-server/config/caddy/Caddyfile`)
+
+- Publishes `80:80/tcp` and `443:443/tcp` only (no `443/udp`).
+- Global block sets `email admin@${DOMAIN_NAME}` and omits HTTP access logs (NFR-PRIV-001).
+- Reusable `(vpn_only)` snippet checks `not remote_ip 10.8.0.0/24` and responds `404`.
+- Enforces VPN gating on:
+  - `git.${DOMAIN_NAME}`: `/admin*`, `/-/admin*`
+  - `mail.${DOMAIN_NAME}`: allows only `/.well-known/*`, `/jmap*`, `/dav/*`, `/auth/*` off-VPN (plus `/.well-known/caldav` -> `/dav/cal/`, `/.well-known/carddav` -> `/dav/card/`); forwards `X-Forwarded-For` to Stalwart so Stalwart Auto-ban sees real client IPs
+  - `files.${DOMAIN_NAME}`: `/web/admin*`, `/api/v2/*`
+  - `links.${DOMAIN_NAME}`: `/admin*`
+- Proxies `ntfy.`, `autoconfig.`, `rss.`, `photos-api.`, `photos.` (`:3000`), and `albums.` (`:3002`).
+
+### 4.4 Forgejo Rootless LTS & Secrets Repo (`forgejo.container`, `forgejo.container.d/10-publish.conf`)
+
+- Image: `codeberg.org/forgejo/forgejo:15.0.12-rootless@sha256:...` (runs as UID 1000, zero `AddCapability` lines).
+- Drop-in `/etc/containers/systemd/forgejo.container.d/10-publish.conf` rendered at bootstrap:
   ```ini
-  [Network]
-  NetworkName=selfhosted
-  Driver=bridge
-  Subnet=10.89.0.0/24
-  Gateway=10.89.0.1
+  [Container]
+  PublishPort=${PRIVATE_IP}:22:2222/tcp
   ```
-- Every `.container` file includes:
-  - `[Unit]` with `OnFailure=notify-ntfy@%n.service`
-  - `[Container]` with fully-qualified image URI, `AutoUpdate=registry`, `NoNewPrivileges=true`, `DropCapability=ALL`, and `PodmanArgs=--memory=<limit>`
-  - `[Service]` with `Restart=on-failure`, `RestartSec=5s`
-  - `[Install]` with `WantedBy=multi-user.target`
+- Config (`/etc/vixygrey-server/config/forgejo/app.ini` + `/etc/vixygrey-server/secrets/forgejo.env`):
+  - `DB_TYPE=sqlite3`, `PATH=/var/lib/gitea/data/forgejo.db` (mapped to `/srv/forgejo`)
+  - `SSH_PORT=22`, `SSH_LISTEN_PORT=2222`, `START_SSH_SERVER=true`
+  - `DISABLE_REGISTRATION=true`, `REQUIRE_SIGNIN_VIEW=true`
+  - Outbound SMTP via `stalwart:587` using `forgejo@${DOMAIN_NAME}`.
+- **Per-Device Secrets Repository Access (ADR-0014, ADR-0015):**
+  - Because Forgejo user SSH keys are account-wide and each key can only be registered once across the instance, every device uses a dedicated **write-enabled repository deploy key** attached strictly to `<user>/<secrets-repo>`.
+  - Each client configures a dedicated SSH `Host` alias in `~/.ssh/config` (e.g. `Host secrets-git` with `HostName git.<domain>`, `User git`, `IdentityFile ~/.ssh/id_ed25519_secrets`, `IdentitiesOnly yes`).
+  - Branch protection on the secrets repo default branch disables force-pushes and branch deletion for **all** pushers (explicitly including deploy keys).
 
-### 4.2 Blocky Split-Horizon DNS (`blocky.container`, `config/blocky/config.yml.tmpl`)
+### 4.5 ntfy 2.x Declarative Auth & Loopback Alerting (`ntfy.container`, `/etc/vixygrey-server/secrets/ntfy-server.yml`)
 
-- **Quadlet (`blocky.container`):**
-  - `Image=ghcr.io/0xerr0r/blocky:v0.24`
-  - `Requires=wg-quick@wg0.service`, `After=wg-quick@wg0.service`
-  - `PublishPort=10.8.0.1:53:53/udp` and `PublishPort=10.8.0.1:53:53/tcp`
-  - `AddCapability=NET_BIND_SERVICE`, `ReadOnly=true`, `PodmanArgs=--memory=160m`
-  - `Volume=/srv/blocky/config.yml:/app/config.yml:ro`
-- **Config (`config/blocky/config.yml.tmpl`):**
-  ```yaml
-  ports:
-    dns: 53
-  upstreams:
-    groups:
-      default:
-        - https://dns.quad9.net/dns-query
-        - https://cloudflare-dns.com/dns-query
-  bootstrapDns:
-    - tcp+udp:9.9.9.9
-    - tcp+udp:1.1.1.1
-  customDNS:
-    customTTL: 1m
-    filterUnmappedTypes: true
-    mapping:
-      mail.${DOMAIN_NAME}: 10.8.0.1
-      git.${DOMAIN_NAME}: 10.8.0.1
-      files.${DOMAIN_NAME}: 10.8.0.1
-      photos.${DOMAIN_NAME}: 10.8.0.1
-      photos-api.${DOMAIN_NAME}: 10.8.0.1
-      albums.${DOMAIN_NAME}: 10.8.0.1
-      ntfy.${DOMAIN_NAME}: 10.8.0.1
-      rss.${DOMAIN_NAME}: 10.8.0.1
-      links.${DOMAIN_NAME}: 10.8.0.1
-  blocking:
-    denylists:
-      ads:
-        - https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts
-        - https://big.oisd.nl/domainswild
-    clientGroupsBlock:
-      default:
-        - ads
-  ```
-
-### 4.3 Caddy Reverse Proxy (`caddy.container`, `config/caddy/Caddyfile.tmpl`)
-
-- **Quadlet (`caddy.container`):**
-  - `Image=docker.io/library/caddy:2-alpine`
-  - `Network=selfhosted.network`
-  - `PublishPort=80:80/tcp`, `PublishPort=443:443/tcp`, `PublishPort=443:443/udp`
-  - `AddCapability=NET_BIND_SERVICE`, `PodmanArgs=--memory=64m`
-  - `Volume=/etc/selfhost/config/caddy/Caddyfile:/etc/caddy/Caddyfile:ro`
-  - `Volume=/srv/caddy/data:/data`, `Volume=/srv/caddy/config:/config`
-- **Caddyfile (`config/caddy/Caddyfile.tmpl`):**
-  ```caddyfile
-  {
-      email admin@${DOMAIN_NAME}
-  }
-
-  (vpn_only) {
-      @not_vpn not remote_ip 10.8.0.0/24
-      respond @not_vpn 404
-  }
-
-  git.${DOMAIN_NAME} {
-      @admin path /admin* /-/admin*
-      handle @admin {
-          import vpn_only
-          reverse_proxy forgejo:3000
-      }
-      reverse_proxy forgejo:3000
-  }
-
-  ntfy.${DOMAIN_NAME} {
-      reverse_proxy ntfy:80
-  }
-
-  mail.${DOMAIN_NAME} {
-      redir /.well-known/caldav /dav/cal/ 301
-      redir /.well-known/carddav /dav/card/ 301
-      @public path /.well-known/* /jmap* /dav/* /auth/*
-      handle @public {
-          reverse_proxy stalwart:8080
-      }
-      @vpn remote_ip 10.8.0.0/24
-      handle @vpn {
-          reverse_proxy stalwart:8080
-      }
-      respond 404
-  }
-
-  autoconfig.${DOMAIN_NAME} {
-      reverse_proxy stalwart:8080
-  }
-
-  files.${DOMAIN_NAME} {
-      @admin path /web/admin* /api/v2/*
-      handle @admin {
-          import vpn_only
-          reverse_proxy sftpgo:8080
-      }
-      reverse_proxy sftpgo:8080
-  }
-
-  rss.${DOMAIN_NAME} {
-      reverse_proxy freshrss:80
-  }
-
-  links.${DOMAIN_NAME} {
-      @admin path /admin*
-      handle @admin {
-          import vpn_only
-          reverse_proxy linkding:9090
-      }
-      reverse_proxy linkding:9090
-  }
-
-  photos-api.${DOMAIN_NAME} {
-      reverse_proxy ente-museum:8080
-  }
-
-  photos.${DOMAIN_NAME} {
-      reverse_proxy ente-web:3000
-  }
-
-  albums.${DOMAIN_NAME} {
-      reverse_proxy ente-web:3002
-  }
-  ```
-
-### 4.4 Forgejo LTS & Secrets Repo Host (`forgejo.container`, `config/forgejo/app.ini.tmpl`)
-
-- **Quadlet (`forgejo.container`):**
-  - `Image=codeberg.org/forgejo/forgejo:15`
-  - `Network=selfhosted.network`
-  - `PublishPort=${PRIVATE_IP}:22:22/tcp` (binds strictly to the primary ENI private IP so it never collides with host `sshd` on `10.8.0.1:22`)
-  - `AddCapability=CHOWN SETUID SETGID DAC_OVERRIDE NET_BIND_SERVICE`
-  - `PodmanArgs=--memory=384m`
-  - `EnvironmentFile=/etc/selfhost/secrets/forgejo.env`
-  - `Volume=/srv/forgejo:/data`
-- **Configuration (`app.ini` overrides via environment / template):**
-  - `database.DB_TYPE = sqlite3`, `database.PATH = /data/gitea/forgejo.db`
-  - `server.DOMAIN = git.${DOMAIN_NAME}`, `server.ROOT_URL = https://git.${DOMAIN_NAME}/`
-  - `server.SSH_DOMAIN = git.${DOMAIN_NAME}`, `server.SSH_PORT = 22`, `server.SSH_LISTEN_PORT = 22`, `server.START_SSH_SERVER = true` (built-in Go SSH server, key-only auth)
-  - `service.DISABLE_REGISTRATION = true`, `service.REQUIRE_SIGNIN_VIEW = true`
-  - `mailer.ENABLED = true`, `mailer.PROTOCOL = smtp+starttls`, `mailer.SMTP_ADDR = stalwart`, `mailer.SMTP_PORT = 587`, `mailer.FROM = forgejo@${DOMAIN_NAME}`
-
-### 4.5 ntfy Push & UnifiedPush Server (`ntfy.container`, `config/ntfy/server.yml.tmpl`)
-
-- **Quadlet (`ntfy.container`):**
-  - `Image=docker.io/binwiederhier/ntfy:v2.11`
-  - `Network=selfhosted.network`
-  - `Exec=serve`
-  - `ReadOnly=true`, `PodmanArgs=--memory=48m`
-  - `Volume=/etc/selfhost/config/ntfy/server.yml:/etc/ntfy/server.yml:ro`
-  - `Volume=/srv/ntfy:/var/lib/ntfy`
-- **Configuration (`config/ntfy/server.yml.tmpl`):**
+- Image: `docker.io/binwiederhier/ntfy:v2.38.4@sha256:...`, `ReadOnly=true`, `--memory=48m`.
+- Publishes `127.0.0.1:2586:80/tcp` on host loopback (for host scripts/systemd units) in addition to `:80` on `selfhosted.network` for Caddy.
+- Rendered `/etc/vixygrey-server/secrets/ntfy-server.yml` (`0600 root:root`, mounted read-only at `/etc/ntfy/server.yml`):
   ```yaml
   base-url: "https://ntfy.${DOMAIN_NAME}"
   listen-http: ":80"
@@ -631,109 +516,113 @@ AllowedIPs = 10.8.0.4/32
   cache-file: "/var/lib/ntfy/cache.db"
   auth-file: "/var/lib/ntfy/user.db"
   auth-default-access: "deny-all"
+  auth-users:
+    - "admin:${NTFY_ADMIN_PASSWORD_HASH}:admin"
+    - "server:${NTFY_SERVER_PASSWORD_HASH}:user"
   auth-access:
-    - "everyone:up*:write-only"
+    - "*:up*:write-only"
+    - "server:alerts:wo"
+  auth-tokens:
+    - "server:${NTFY_SERVER_TOKEN}:host-alerts"
   enable-login: true
   enable-signup: false
   ```
+  Note: In ntfy config syntax, `*` (not `everyone`) represents the anonymous user.
 
-### 4.6 Stalwart Mail, Calendar & Contacts (`stalwart.container`, `config/stalwart/config.toml.tmpl`)
+### 4.6 Stalwart 1.x Declarative Mail, Calendar, Contacts & Online Backup (`stalwart.container`)
 
 - **Quadlet (`stalwart.container`):**
-  - `Image=docker.io/stalwartlabs/stalwart:v0.11`
+  - `Image=docker.io/stalwartlabs/stalwart:v1.2.4@sha256:...`
+  - `PodmanArgs=--init --memory=384m` (Stalwart 1.x requires an init process as PID 1 for signal forwarding)
   - `Network=selfhosted.network`
   - `PublishPort=25:25/tcp`, `PublishPort=465:465/tcp`, `PublishPort=587:587/tcp`, `PublishPort=993:993/tcp`
-  - `AddCapability=NET_BIND_SERVICE`, `PodmanArgs=--memory=384m`
-  - `EnvironmentFile=/etc/selfhost/secrets/stalwart.env`
-  - `Volume=/srv/stalwart:/opt/stalwart-mail`
-- **Configuration Highlights (`config/stalwart/config.toml.tmpl`):**
-  - **Storage:**
-    - `store."rocksdb".type = "rocksdb"`, `path = "/opt/stalwart-mail/data"` (used for `data`, `fts`, `lookup`).
-    - `store."s3".type = "s3"`, `bucket = "${DOMAIN_NAME}-mail-blobs"`, `region = "${AWS_REGION}"` (used for `blob` store per ADR-0009, authenticating via instance profile or scoped `stalwart-s3` credentials).
-  - **ACME DNS-01 (ADR-0002):**
-    - `acme."letsencrypt".provider = "route53"`, `domains = ["mail.${DOMAIN_NAME}"]`, `zone-id = "${HOSTED_ZONE_ID}"`.
-  - **Outbound SES Relay:**
-    - `queue.outbound.next-hop = "ses"`
-    - `remote."ses".address = "email-smtp.${SES_REGION}.amazonaws.com"`, `port = 587`, `protocol = "smtp"`, `tls.implicit = false`, `auth.username = "%{env:SES_SMTP_USER}%"`, `auth.secret = "%{env:SES_SMTP_PASSWORD}%"`.
-    - Outbound DKIM signing in Stalwart is disabled for messages relayed through SES so SES Easy DKIM signs without double-signing.
+  - `AddCapability=NET_BIND_SERVICE`
+  - `EnvironmentFile=/etc/vixygrey-server/secrets/stalwart.env`
+  - `Volume=/srv/stalwart/etc:/etc/stalwart`
+  - `Volume=/srv/stalwart/data:/var/lib/stalwart`
+  - `Volume=/srv/_dumps/stalwart:/var/backups/stalwart` (target for built-in online RocksDB backups)
+- **Two-Part Declarative Configuration (Stalwart 1.x architecture):**
+  1. **`/srv/stalwart/etc/config.json`** (minimal bootstrap file containing only data store settings):
+     ```json
+     {"@type":"RocksDb","path":"/var/lib/stalwart/"}
+     ```
+  2. **Idempotent NDJSON Plan (`/etc/vixygrey-server/config/stalwart/plan.ndjson`)** applied via `stalwart-cli apply --file plan.ndjson` (on initial deploy in `STALWART_RECOVERY_MODE=1`, and on subsequent config runs via API key + `stalwart-cli create Action/ReloadSettings`):
+     - `Domain` (`upsert` on `name`): `${DOMAIN_NAME}` with `certificateManagement` pointing to the Let's Encrypt `Dns01` `AcmeProvider`, `dkimManagement: Manual` (SES Easy DKIM signs outbound mail without double-signing), `dnsManagement: Manual` (CDK owns all non-ACME DNS records).
+     - `SystemSettings` (`update`): `defaultHostname: "mail.${DOMAIN_NAME}"`, `defaultDomainId`, console logging without ANSI colors at `info` level (NFR-PRIV-001).
+     - `BlobStore` (`update`): `@type: "S3"`, `bucket: "${BUCKET_PREFIX}-mail-blobs"`, `region: {"@type": "UsWest2"}`, `verifyAfterWrite: false` (AWS S3 guarantees durability on ACK), credentials read via `EnvironmentVariable` (`STALWART_S3_ACCESS_KEY` / `STALWART_S3_SECRET_KEY`, or IMDS test per ADR-0009).
+     - `DnsServer` + `AcmeProvider` (`upsert`): Route 53 DNS provider scoped to `${HOSTED_ZONE_ID}` + Let's Encrypt `challengeType: "Dns01"` with `subjectAlternativeNames: ["mail.${DOMAIN_NAME}"]`.
+     - `MtaRoute` (`upsert`): `@type: "Relay"`, `name: "ses"`, `host: "email-smtp.${SES_REGION}.amazonaws.com"`, `port: 587`, `protocol: "smtp"`, `implicitTls: false`, `auth: {"@type": "Basic", "username": "${SES_SMTP_USER}", "secret": {"@type": "EnvironmentVariable", "variableName": "SES_SMTP_PASSWORD"}}`, with outbound routing strategy selecting `"ses"` for non-local recipients and `"local"` for `${DOMAIN_NAME}`.
+     - `DataRetention` (`update`): Built-in online backup configured with `backupTarget: {"@type": "FileSystem", "path": "/var/backups/stalwart"}`, `backupCompression: "zstd"`, `backupVerify: "size"`, `backupSchedule` set outside the blob purge window.
+     - `Auto-ban` (`Security` / `Authentication` settings): Enabled for IMAP, SMTP, JMAP, and HTTP authentication failures, with Caddy trusted proxy headers (`X-Forwarded-For`) enabled so real client IPs are evaluated.
+     - **Internal App SMTP Accounts (`upsert` `Account`):** Provisions `forgejo@${DOMAIN_NAME}`, `sftpgo@${DOMAIN_NAME}`, and `ente@${DOMAIN_NAME}` with passwords from SSM so all host apps can send notifications via `stalwart:587`.
 
-### 4.7 SFTPGo, FreshRSS, Linkding, and Syncthing
+### 4.7 SFTPGo, FreshRSS, Linkding, and Syncthing 2.x
 
-| Service | Quadlet File | Image | Bind / Network | Key Settings |
-|---|---|---|---|---|
-| **SFTPGo** | `sftpgo.container` | `docker.io/drakkan/sftpgo:v2.6` | `selfhosted.network` (`:8080`) | `SFTPGO_DEFAULT_ADMIN_USERNAME=admin`, SQLite `/srv/sftpgo/sftpgo.db`, default user filesystem pointed at S3 `<domain>-cloud-drive` in `us-west-2` with blank access key/secret (IMDSv2 instance profile), WebDAV enabled on `:8080/webdav`, `--memory=128m` |
-| **FreshRSS** | `freshrss.container` | `docker.io/freshrss/freshrss:1.24` | `selfhosted.network` (`:80`) | `CRON_MIN=13,43`, SQLite `/srv/freshrss/data`, Google Reader API enabled, `--memory=128m` |
-| **Linkding** | `linkding.container` | `docker.io/sissbruecker/linkding:1.36` | `selfhosted.network` (`:9090`) | `LD_DISABLE_BACKGROUND_TASKS=False`, SQLite `/srv/linkding/db.sqlite3`, `--memory=192m` |
-| **Syncthing** | `syncthing.container` | `docker.io/syncthing/syncthing:1.28` | `PublishPort=10.8.0.1:8384:8384/tcp`, `PublishPort=10.8.0.1:22000:22000/tcp` | `Requires=wg-quick@wg0.service`, `After=wg-quick@wg0.service`, `STNOUPGRADE=1`, global discovery/relays/NAT-PMP disabled in `config.xml`, `--memory=192m` |
+- **SFTPGo (`v2.7.6`):** `selfhosted.network:8080`, SQLite `/srv/sftpgo/sftpgo.db`, admin credentials seeded from SSM, WebDAV enabled at `/webdav`, SMTP via `stalwart:587`, default S3 filesystem targeting `${bucketPrefix}-cloud-drive` in `us-west-2` with blank access key/secret (IMDSv2 hop limit 2).
+- **FreshRSS (`1.31.0`):** `selfhosted.network:80`, SQLite `/srv/freshrss/data`, Google Reader API enabled, admin user initialized from SSM on first boot.
+- **Linkding (`1.47.0`):** `selfhosted.network:9090`, SQLite `/srv/linkding/db.sqlite3`, superuser created via `LD_SUPERUSER_NAME` / `LD_SUPERUSER_PASSWORD` from SSM.
+- **Syncthing (`2.2.0`):** Syncthing 2.x uses an SQLite index database (`/srv/syncthing`). Binds `10.8.0.1:8384:8384/tcp` and `10.8.0.1:22000:22000/tcp`, ordered after `wg-quick@wg0.service`. Global discovery, relays, and NAT-PMP disabled; GUI password bcrypt hash rendered from SSM.
 
-### 4.8 Ente Photos Stack (`postgres.container`, `ente-museum.container`, `ente-web.container`)
+### 4.8 Ente Photos Stack (`postgres`, `ente-museum`, `ente-web`)
 
-1. **`postgres.container`:**
-   - `Image=docker.io/library/postgres:16-alpine`
-   - `Network=selfhosted.network` (no host ports published)
-   - `Environment=POSTGRES_USER=ente`, `POSTGRES_DB=ente_db`
-   - `EnvironmentFile=/etc/selfhost/secrets/postgres.env`
-   - `Volume=/srv/ente/postgres:/var/lib/postgresql/data`
-   - `PodmanArgs=--memory=256m`
-2. **`ente-museum.container`:**
-   - `Image=ghcr.io/ente-io/server:latest` (pinned to tested digest/tag at Phase 4 deploy)
-   - `Requires=postgres.service`, `After=postgres.service`
-   - `Network=selfhosted.network` (`:8080`)
-   - `Volume=/etc/selfhost/secrets/museum.yaml:/museum.yaml:ro`
-   - `PodmanArgs=--memory=192m`
-   - **`museum.yaml` (`config/ente/museum.yaml.tmpl`):**
-     - `db`: `host: postgres`, `port: 5432`, `name: ente_db`, `user: ente`, `password: ${ENTE_DB_PASSWORD}`
-     - `s3`: `are_local_buckets: false`, `use_path_style_urls: false`, `b2-eu-cen: { key: "${ENTE_S3_KEY}", secret: "${ENTE_S3_SECRET}", endpoint: "s3.${AWS_REGION}.amazonaws.com", region: "${AWS_REGION}", bucket: "${DOMAIN_NAME}-ente-photos" }` (tested first with empty `key`/`secret` for IMDSv2 per ADR-0003)
-     - `apps.public-albums: "https://albums.${DOMAIN_NAME}"`
-     - `smtp`: `host: stalwart`, `port: 587`, `username: ente@${DOMAIN_NAME}`, `password: "${ENTE_SMTP_PASSWORD}"`, `email: "photos@${DOMAIN_NAME}"`
-     - `key.encryption`, `key.hash`, `jwt.secret` populated from SSM.
-3. **`ente-web.container`:**
-   - `Image=ghcr.io/ente-io/web:latest` (pinned to matching release)
-   - `Requires=ente-museum.service`, `After=ente-museum.service`
-   - `Network=selfhosted.network`
-   - `Environment=NEXT_PUBLIC_ENTE_ENDPOINT=https://photos-api.${DOMAIN_NAME}`
-   - `Environment=NEXT_PUBLIC_ENTE_ALBUMS_ENDPOINT=https://albums.${DOMAIN_NAME}`
-   - `PodmanArgs=--memory=96m`
+- **`postgres.container` (`docker.io/library/postgres:16.15-alpine@sha256:...`):** Internal-only on `selfhosted.network:5432`, `/srv/ente/postgres`, `--memory=256m`, `EnvironmentFile=/etc/vixygrey-server/secrets/postgres.env`.
+- **`ente-museum.container` (`ghcr.io/ente/server:<exact-tag>@sha256:...`):** Note updated `ghcr.io/ente/` path (old `ghcr.io/ente-io/` no longer resolves). `Requires=postgres.service`, `After=postgres.service`, `--memory=192m`, mounts `/etc/vixygrey-server/secrets/museum.yaml:/museum.yaml:ro`. Targets `${bucketPrefix}-ente-photos` in `us-west-2` (testing empty S3 credentials for IMDSv2 first per ADR-0003), `apps.public-albums: "https://albums.${DOMAIN_NAME}"`, SMTP via `stalwart:587`.
+- **`ente-web.container` (`ghcr.io/ente/web:<exact-tag>@sha256:...`):** `Requires=ente-museum.service`, `After=ente-museum.service`, `--memory=96m`, sets runtime environment variable **`ENTE_API_ORIGIN=https://photos-api.${DOMAIN_NAME}`** (never build-time-only `NEXT_PUBLIC_*`). Exposes Photos on `:3000` and Albums on `:3002` internally to Caddy.
 
 ---
 
-## 5. Backup, Recovery, and Operations Design
+## 5. Backup, Recovery, Scripts, and Governance Operations
 
 ### 5.1 Nightly Backup Pipeline (`host/sbin/backup-to-s3.sh`)
 
-Scheduled by `host/systemd/restic-backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`):
+Scheduled by `restic-backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`). Invoked inside `systemd-inhibit --what=shutdown --who=restic-backup --why="Nightly S3 backup in progress"` so an `unattended-upgrades` reboot can never interrupt `restic prune`.
+
+Key reliability guarantees:
+- Uses `set -Eeuo pipefail` so `ERR` traps propagate inside functions.
+- Never auto-runs `restic init` (repository initialization is an explicit deploy-runbook step, preventing accidental re-init on transient IAM/network errors).
+- Uses Stalwart 1.x's built-in online RocksDB checkpoint backup (`stalwart-cli create Task/StoreMaintenance --field maintenanceType=backup`) — **zero mail downtime**, and keeps only the latest verified checkpoint folder under `/srv/_dumps/stalwart` before restic runs.
+- Sends alerts directly to ntfy's loopback listener (`http://127.0.0.1:2586/alerts`) using `Authorization: Bearer ${NTFY_TOKEN}` so Caddy routing/TLS redirects never swallow alerts.
+- Registers an `EXIT` trap that reports non-zero exits with a high-priority alert to `http://127.0.0.1:2586/alerts` and guarantees any cleanup completes.
 
 ```bash
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
 
-source /etc/selfhost/host.env
-source /etc/selfhost/secrets/ntfy-alert.env
-export RESTIC_REPOSITORY="s3:https://s3.${AWS_REGION}.amazonaws.com/${DOMAIN_NAME}-ec2-backups"
-export RESTIC_PASSWORD_FILE="/etc/selfhost/secrets/restic.password"
+source /etc/vixygrey-server/host.env
+source /etc/vixygrey-server/secrets/ntfy-alert.env
+export RESTIC_REPOSITORY="s3:https://s3.${AWS_REGION}.amazonaws.com/${BUCKET_PREFIX}-ec2-backups"
+export RESTIC_PASSWORD_FILE="/etc/vixygrey-server/secrets/restic.password"
 
 DUMP_DIR="/srv/_dumps"
 mkdir -p "${DUMP_DIR}"
+BACKUP_OK=0
 
 notify_ntfy() {
   local priority="$1"
   local title="$2"
   local msg="$3"
-  curl -fsS -H "Authorization: Bearer ${NTFY_TOKEN}" \
-       -H "Title: ${title}" -H "Priority: ${priority}" \
-       -d "${msg}" "http://127.0.0.1/alerts" || true
+  curl -fsS --max-time 10 \
+    -H "Authorization: Bearer ${NTFY_TOKEN}" \
+    -H "Title: ${title}" \
+    -H "Priority: ${priority}" \
+    -d "${msg}" \
+    "http://127.0.0.1:2586/alerts" >/dev/null || true
 }
 
-trap 'notify_ntfy "high" "Backup Failed" "backup-to-s3.sh failed on ${DOMAIN_NAME}"' ERR
+on_exit() {
+  local rc=$?
+  if [[ "${rc}" -ne 0 || "${BACKUP_OK}" -ne 1 ]]; then
+    notify_ntfy "high" "Backup Failed" "backup-to-s3.sh exited with code ${rc} on ${DOMAIN_NAME}"
+  fi
+}
+trap on_exit EXIT
 
-# 1. Initialize restic repository if first run
-if ! restic snapshots >/dev/null 2>&1; then
-  restic init
-fi
+# 1. Verify repository is initialized and reachable (NEVER auto-init)
+restic snapshots --latest 1 >/dev/null
 
-# 2. Consistent SQLite dumps
+# 2. Application-consistent SQLite dumps (Forgejo, ntfy, SFTPGo, Linkding, FreshRSS, Syncthing 2.x)
 for db_pair in \
-  "forgejo:/srv/forgejo/gitea/forgejo.db" \
+  "forgejo:/srv/forgejo/data/forgejo.db" \
   "ntfy-cache:/srv/ntfy/cache.db" \
   "ntfy-user:/srv/ntfy/user.db" \
   "sftpgo:/srv/sftpgo/sftpgo.db" \
@@ -745,79 +634,84 @@ for db_pair in \
   fi
 done
 
-if [[ -d /srv/freshrss ]]; then
-  find /srv/freshrss -name "*.sqlite" -o -name "*.db" | while read -r fdb; do
-    rel="$( echo "${fdb}" | tr '/' '_' )"
-    sqlite3 "${fdb}" ".backup '${DUMP_DIR}/freshrss_${rel}'"
-  done
-fi
+for app_dir in /srv/freshrss /srv/syncthing; do
+  if [[ -d "${app_dir}" ]]; then
+    find "${app_dir}" \( -name "*.sqlite" -o -name "*.db" \) -type f | while read -r db_file; do
+      safe_name="$(printf '%s' "${db_file#/srv/}" | tr '/' '_')"
+      sqlite3 "${db_file}" ".backup '${DUMP_DIR}/${safe_name}'"
+    done
+  fi
+done
 
 # 3. Postgres dump (Ente)
 if podman container exists postgres; then
   podman exec postgres pg_dumpall -U ente | zstd -q -f -o "${DUMP_DIR}/ente-postgres.sql.zst"
 fi
 
-# 4. Stalwart RocksDB consistent snapshot
+# 4. Stalwart 1.x built-in online RocksDB checkpoint backup (zero downtime)
 if systemctl is-active --quiet stalwart.service; then
-  systemctl stop stalwart.service
-  tar -C /srv/stalwart -cf - data | zstd -q -f -o "${DUMP_DIR}/stalwart-data.tar.zst"
-  systemctl start stalwart.service
+  rm -rf "${DUMP_DIR}/stalwart/"*
+  podman exec stalwart stalwart-cli --url "https://mail.${DOMAIN_NAME}" \
+    --api-key "${STALWART_API_KEY}" \
+    create Task/StoreMaintenance \
+    --field maintenanceType=backup \
+    --field "status={\"@type\":\"Pending\",\"due\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
+  # Wait up to 120s for manifest.json (written last upon verified completion)
+  for _ in $(seq 1 60); do
+    if find "${DUMP_DIR}/stalwart" -maxdepth 2 -name "manifest.json" | grep -q .; then
+      break
+    fi
+    sleep 2
+  done
+  find "${DUMP_DIR}/stalwart" -maxdepth 2 -name "manifest.json" | grep -q .
 fi
 
 sync
 
 # 5. Restic snapshot and retention
-restic backup /srv /etc/wireguard /etc/containers/systemd /etc/selfhost \
-  --exclude-file=/etc/restic/excludes \
+restic backup /srv /etc/wireguard /etc/containers/systemd /etc/vixygrey-server \
+  --exclude-file=/etc/vixygrey-server/config/restic/excludes \
   --tag automated
 
 restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
 
-# 6. Weekly 5% data integrity check on Sundays
+# 6. Weekly 5% data integrity verification (Sundays)
 if [[ "$(date -u +%u)" == "7" ]]; then
   restic check --read-data-subset=5%
 fi
 
-# 7. Publish CloudWatch heartbeat and low-priority ntfy summary
+# 7. Publish CloudWatch heartbeat and low-priority ntfy notification
 aws cloudwatch put-metric-data \
   --region "${AWS_REGION}" \
-  --namespace "SelfHost" \
+  --namespace "VixygreyServer" \
   --metric-name "BackupSuccess" \
   --value 1
 
+BACKUP_OK=1
 notify_ntfy "low" "Backup Succeeded" "Nightly restic snapshot completed for ${DOMAIN_NAME}"
 ```
 
-`/etc/restic/excludes` excludes live database files (`/srv/forgejo/gitea/forgejo.db*`, `/srv/ntfy/*.db*`, `/srv/sftpgo/*.db*`, `/srv/linkding/*.sqlite3*`, `/srv/freshrss/**/*.sqlite*`, `/srv/ente/postgres/*`, `/srv/stalwart/data/*`, and `/etc/selfhost/secrets/*`) because their application-consistent dumps live in `/srv/_dumps` and secrets live in SSM.
+`/etc/vixygrey-server/config/restic/excludes` excludes live database files (`/srv/forgejo/data/forgejo.db*`, `/srv/ntfy/*.db*`, `/srv/sftpgo/*.db*`, `/srv/linkding/*.sqlite3*`, `/srv/freshrss/**/*.sqlite*`, `/srv/syncthing/**/*.db*`, `/srv/ente/postgres/*`, `/srv/stalwart/data/*`) and `/etc/vixygrey-server/secrets/*`.
 
 ### 5.2 Health and Maintenance Systemd Units (`host/systemd/`)
 
-1. **`notify-ntfy@.service`:**
-   - Triggered by `OnFailure=notify-ntfy@%n.service` on any Quadlet or maintenance unit.
-   - Posts high-priority unit failure status (`systemctl status %i --lines=10`) to ntfy `/alerts`.
-2. **`disk-check.{service,timer}`:**
-   - Runs every 6 hours. Checks `df --output=pcent / /srv`. If usage exceeds `75%`, posts a high-priority warning to ntfy `/alerts` and publishes `SelfHost/DiskUsagePercent` to CloudWatch.
-3. **`cert-check.{service,timer}`:**
-   - Runs daily. Probes TLS certificates on `127.0.0.1:443` (with ` SNI` for each web hostname) and `127.0.0.1:993` (`mail.<domain>`) using `openssl s_client` and `openssl x509 -checkend 1209600` (14 days). Alerts ntfy `/alerts` if any certificate expires within 14 days.
-4. **`podman-prune.{service,timer}`:**
-   - Runs weekly (`Sun 05:00 UTC`): executes `podman image prune -af` to reclaim unused layers on the 20 GB root volume.
+- **`notify-ntfy@.service`:** Triggered by `OnFailure=notify-ntfy@%n.service`; posts unit failure details to `http://127.0.0.1:2586/alerts` with high priority.
+- **`disk-check.{service,timer}`:** Every 6 hours; alerts `http://127.0.0.1:2586/alerts` and publishes `VixygreyServer/DiskUsagePercent` if `/` or `/srv` exceeds `75%`.
+- **`cert-check.{service,timer}`:** Daily; probes TLS certs on `127.0.0.1:443` (per-hostname SNI) and `127.0.0.1:993` (`mail.${DOMAIN_NAME}`) with `openssl x509 -checkend 1209600`; alerts if < 14 days remain.
+- **`podman-prune.{service,timer}`:** Weekly (`Sun 05:00 UTC`); runs `podman image prune -af`.
 
 ### 5.3 Operator Scripts (`scripts/`)
 
-1. **`scripts/gen-wireguard.sh`:**
-   - Idempotently generates WireGuard keypairs (`wg genkey | tee ... | wg pubkey`) for `server`, `phone` (`10.8.0.2`), `desktop` (`10.8.0.3`), and `spare` (`10.8.0.4`) into a local gitignored `.secrets/wireguard/` staging directory and renders ready-to-import client profiles:
-     - `clients/desktop/wg-split.conf` (`AllowedIPs = 10.8.0.0/24`, `DNS = 10.8.0.1`)
-     - `clients/desktop/wg-full.conf` (`AllowedIPs = 0.0.0.0/0`, `DNS = 10.8.0.1`)
-     - `clients/mobile/wg-phone.conf` (`AllowedIPs = 0.0.0.0/0`, `DNS = 10.8.0.1`)
-     - `clients/spare/wg-spare.conf` (`AllowedIPs = 10.8.0.0/24`, `DNS = 10.8.0.1`)
+1. **`scripts/gen-wireguard.sh`:** Generates server + peer WireGuard keypairs once into `.secrets/wireguard/` and writes all rendered private-key-bearing client profiles strictly into `.secrets/clients/` (never mixed into tracked `clients/`).
 2. **`scripts/seed-secrets.sh`:**
-   - Generates random high-entropy secrets (`openssl rand`) for restic, Forgejo, ntfy, Stalwart, SFTPGo, and Ente if not already present in SSM Parameter Store, and uploads both generated secrets and WireGuard keys to `/selfhost/*` as `SecureString` parameters (`--no-overwrite` by default; `--force` to rotate).
-   - Prints the restic repository password clearly and prompts the operator to confirm it has been saved in the Git-synced secret manager and offline escrow.
-3. **`scripts/verify.sh`:**
-   - Automates end-to-end verification against `cdk/config.json`:
-     - Public DNS resolution (`A`, `MX`, `SPF`, `DMARC`, `DKIM`, `SRV`) against `1.1.1.1`.
-     - Split-horizon DNS resolution (`10.8.0.1` answer for all 9 hostnames) against `10.8.0.1`.
-     - External TCP/UDP port scan assertion (`nmap` verifying only ports `22, 25, 80, 443, 465, 587, 993/tcp` and `51820/udp` are open on the EIP).
-     - Off-VPN vs On-VPN HTTP status assertions on admin endpoints (`/admin`, `/-/admin`, `/web/admin`, `/api/v2/`).
-     - TLS certificate validity (> 14 days remaining) across all web and mail ports.
-     - Backup heartbeat metric presence in CloudWatch (`SelfHost/BackupSuccess`).
+   - Seeds `/vixygrey-server/*` `SecureString` parameters (`--no-overwrite` default; `--force` to rotate), including first-run app admin credentials and bcrypt hashes (`ntfy`, `syncthing`).
+   - Automates AWS SES SigV4 SMTP password derivation for `ses-smtp-relay` using the region-specific HMAC-SHA256 algorithm (`us-west-2`) and uploads `ses_smtp_user` + `ses_smtp_password` directly to SSM.
+   - **Zero scrollback exposure for restic password:** Pipes the generated restic password directly to the operator's secret manager CLI (or writes it to a `0600` file under `.secrets/restic-escrow.txt` with a reminder to move it to offline escrow and shred the file), never printing it to stdout/scrollback.
+3. **`scripts/deploy-host.sh`:** Runs `cdk deploy` and triggers `aws ssm send-command` on the instance to pull `/vixygrey-server/bundle/s3-uri` and execute `/opt/vixygrey-server/host/bootstrap.sh` without replacing the instance.
+4. **`scripts/verify.sh`:** Automates public DNS checks (`1.1.1.1`), split-horizon DNS checks (`10.8.0.1`) across all `serviceHostnames`, external `nmap` 8-port verification, `nftables` reload + container reachability check, off-VPN (`404`) vs on-VPN (`200`/`302`) admin path checks, TLS validity, Chrony sync check, and CloudWatch `VixygreyServer/BackupSuccess` check.
+5. **`scripts/check-privacy.sh` & `.githooks/pre-commit`:** Blocks commits containing non-placeholder AWS account IDs (anything other than `123456789012`), non-placeholder hosted zone IDs, private key blocks, or unapproved real domains.
+
+### 5.4 Staging Environment and IAM Identity Center Governance
+
+- **Pre-Production Testing:** `cdk/config.staging.json` (gitignored) allows deploying `VixygreyServerStack` and `VixygreyServerReplicaStack` to a separate staging account or subdomain to validate CDK changes and `bootstrap.sh` before production rollout, then tearing down staging.
+- **IAM Identity Center (`BedrockInvoke`):** When `ssoInstanceArn` is provided in config, an optional `SsoBedrockConstruct` synthesizes `sso.CfnPermissionSet` granting `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`, `bedrock:Converse`, and `bedrock:ConverseStream` on target inference-profile and foundation-model ARNs in `bedrockRegions`. When Identity Center lives in a separate management account, `clients/desktop/bedrock-permission-set.json` provides the exact auditable inline policy for manual/IaC deployment there.
