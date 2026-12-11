@@ -17,6 +17,7 @@
 
   outputs =
     {
+      self,
       nixpkgs,
       home-manager,
       ...
@@ -29,6 +30,11 @@
       forAllSystems = nixpkgs.lib.genAttrs supportedSystems;
       ports = import ./nix/lib/ports.nix { inherit (nixpkgs) lib; };
       hostnames = import ./nix/lib/hostnames.nix { inherit (nixpkgs) lib; };
+      hardening = import ./nix/lib/hardening.nix;
+      flakeRev = self.shortRev or self.dirtyShortRev or "dev";
+      yozakuraOverlay = _final: prev: {
+        yozakura = prev.callPackage ./nix/pkgs/yozakura.nix { };
+      };
 
       serverSystem = nixpkgs.lib.nixosSystem {
         system = "aarch64-linux";
@@ -37,9 +43,12 @@
             inputs
             ports
             hostnames
+            hardening
+            flakeRev
             ;
         };
         modules = [
+          { nixpkgs.overlays = [ yozakuraOverlay ]; }
           "${nixpkgs}/nixos/maintainers/scripts/ec2/amazon-image.nix"
           home-manager.nixosModules.home-manager
           ./nix/hosts/server
@@ -48,9 +57,20 @@
     in
     {
       lib = {
-        inherit ports hostnames;
-        hardening = import ./nix/lib/hardening.nix;
+        inherit ports hostnames hardening;
       };
+
+      packages = forAllSystems (
+        system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
+          yozakura = pkgs.callPackage ./nix/pkgs/yozakura.nix { };
+        in
+        {
+          inherit yozakura;
+          default = yozakura;
+        }
+      );
 
       nixosConfigurations = {
         server = serverSystem;

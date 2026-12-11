@@ -7,8 +7,8 @@
     ./wireguard.nix
     ./secrets.nix
     ./theme.nix
+    ./digest.nix
   ];
-
   networking.hostName = lib.mkForce "yozakura";
   time.timeZone = "UTC";
 
@@ -59,6 +59,7 @@
     };
   };
   environment.systemPackages = with pkgs; [
+    yozakura
     git
     jq
     curl
@@ -66,6 +67,5 @@
     zstd
     wireguard-tools
   ];
-
   system.stateVersion = "26.11";
 }
