@@ -31,8 +31,8 @@ highlight = "all"
 deny = [
     { crate = "openssl-sys", reason = "ADR-0018 C3 requires rustls only with zero OpenSSL dependency" },
     { crate = "openssl", reason = "ADR-0018 C3 requires rustls only with zero OpenSSL dependency" },
+    { crate = "native-tls", reason = "ADR-0018 C3 requires rustls only with zero native-tls/OpenSSL dependency" },
 ]
-
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"

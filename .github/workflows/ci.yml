@@ -225,14 +225,13 @@ jobs:
       - name: Run unit and template integration tests
         run: cargo test --locked
 
-      - name: Verify zero OpenSSL dependency
+      - name: Verify zero OpenSSL or native-tls dependency
         run: |
-          if cargo tree | grep -qi openssl; then
-            echo "ERROR: OpenSSL dependency detected in agent/" >&2
-            cargo tree | grep -i openssl
+          if cargo tree | grep -Eq '(^|[[:space:]])(openssl|openssl-sys|native-tls) v'; then
+            echo "ERROR: OpenSSL or native-tls dependency detected in agent/" >&2
+            cargo tree | grep -E '(^|[[:space:]])(openssl|openssl-sys|native-tls) v'
             exit 1
           fi
-
       - name: Run cargo-deny (licenses, advisories, bans, sources)
         run: cargo deny check
 
