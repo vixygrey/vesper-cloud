@@ -1,0 +1,35 @@
+# Rendered by vixygrey-agent secrets render to /etc/rustic/vixygrey-server.toml (ADR-0018 C1, NFR-BKP-001).
+# Uses OpenDAL S3 (opendal v0.59.5 / reqsign_aws_v4 DefaultCredentialProvider) with EC2 IMDSv2
+# instance-profile credentials and zero static IAM keys.
+
+[repository]
+repository = "opendal:s3"
+password-file = "/etc/vixygrey-server/secrets/restic.password"
+
+[repository.options]
+bucket = "${BUCKET_PREFIX}-ec2-backups"
+region = "${AWS_REGION}"
+endpoint = "https://s3.${AWS_REGION}.amazonaws.com"
+
+[backup]
+tags = ["automated"]
+globs = [
+  "!/srv/forgejo/data/forgejo.db*",
+  "!/srv/ntfy/*.db*",
+  "!/srv/sftpgo/*.db*",
+  "!/srv/linkding/*.sqlite3*",
+  "!/srv/freshrss/**/*.sqlite*",
+  "!/srv/syncthing/**/*.db*",
+  "!/srv/ente/postgres/*",
+  "!/srv/stalwart/data/*",
+  "!/etc/vixygrey-server/secrets/*",
+]
+
+[[backup.snapshots]]
+sources = ["/srv", "/etc/wireguard", "/etc/containers/systemd", "/etc/vixygrey-server"]
+
+[forget]
+prune = true
+keep-daily = 7
+keep-weekly = 4
+keep-monthly = 6

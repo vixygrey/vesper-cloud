@@ -306,6 +306,9 @@ log "Stage 10: Installing host sbin scripts and systemd units/timers"
 for sbin_script in "${SCRIPT_DIR}"/sbin/*.sh; do
   install -m 0750 -o root -g root "${sbin_script}" "/usr/local/sbin/$(basename "${sbin_script}")"
 done
+# Clean cutover from legacy Phase 1 restic-backup.{service,timer} to tool-neutral backup.{service,timer}
+systemctl disable --now restic-backup.timer restic-backup.service 2>/dev/null || true
+rm -f /etc/systemd/system/restic-backup.timer /etc/systemd/system/restic-backup.service
 for unit_file in "${SCRIPT_DIR}"/systemd/*.service "${SCRIPT_DIR}"/systemd/*.timer; do
   install -m 0644 "${unit_file}" "/etc/systemd/system/$(basename "${unit_file}")"
 done
