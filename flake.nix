@@ -1,5 +1,5 @@
 {
-  description = "vesperine (vesper-cloud): declarative NixOS host flake for AWS Graviton";
+  description = "wych (wychhollow): declarative NixOS host flake for AWS Graviton";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.11";
@@ -32,8 +32,8 @@
       hostnames = import ./nix/lib/hostnames.nix { inherit (nixpkgs) lib; };
       hardening = import ./nix/lib/hardening.nix;
       flakeRev = self.shortRev or self.dirtyShortRev or "dev";
-      vesperineOverlay = _final: prev: {
-        vesperine = prev.callPackage ./nix/pkgs/vesperine.nix { };
+      wychOverlay = _final: prev: {
+        wych = prev.callPackage ./nix/pkgs/wych.nix { };
         stalwart-1x = prev.callPackage ./nix/pkgs/stalwart.nix { };
       };
 
@@ -49,7 +49,7 @@
             ;
         };
         modules = [
-          { nixpkgs.overlays = [ vesperineOverlay ]; }
+          { nixpkgs.overlays = [ wychOverlay ]; }
           "${nixpkgs}/nixos/maintainers/scripts/ec2/amazon-image.nix"
           home-manager.nixosModules.home-manager
           ./nix/hosts/server
@@ -65,17 +65,17 @@
         system:
         let
           pkgs = nixpkgs.legacyPackages.${system};
-          vesperine = pkgs.callPackage ./nix/pkgs/vesperine.nix { };
+          wych = pkgs.callPackage ./nix/pkgs/wych.nix { };
         in
         {
-          inherit vesperine;
-          default = vesperine;
+          inherit wych;
+          default = wych;
         }
       );
 
       nixosConfigurations = {
         server = serverSystem;
-        vesperine = serverSystem;
+        wych = serverSystem;
       };
 
       formatter = forAllSystems (
@@ -84,7 +84,7 @@
           pkgs = nixpkgs.legacyPackages.${system};
         in
         pkgs.writeShellApplication {
-          name = "vesperine-nixfmt";
+          name = "wych-nixfmt";
           runtimeInputs = [
             pkgs.nixfmt
             pkgs.findutils
@@ -133,8 +133,8 @@
 
           theme-and-no-hardcoded-hex =
             let
-              errorPages = serverCfg.vesperine.theme.errorPagesDir;
-              minifluxCss = serverCfg.vesperine.theme.minifluxCss;
+              errorPages = serverCfg.wych.theme.errorPagesDir;
+              minifluxCss = serverCfg.wych.theme.minifluxCss;
             in
             pkgs.runCommand "check-theme-and-no-hardcoded-hex" { } ''
               set -euo pipefail
@@ -154,7 +154,7 @@
             '';
 
           server-invariants =
-            assert serverCfg.networking.hostName == "vesperine";
+            assert serverCfg.networking.hostName == "wych";
             assert serverCfg.virtualisation.amazon-init.enable == false;
             assert serverCfg.services.amazon-ssm-agent.enable == true;
             assert serverCfg.system.autoUpgrade.enable == false;
@@ -187,7 +187,7 @@
             assert serverCfg.services.atuin.openRegistration == false;
             assert serverCfg.services.atuin.openFirewall == false;
             pkgs.runCommand "check-server-invariants" { } ''
-              echo "Evaluated vesperine NixOS config: ${builtins.unsafeDiscardStringContext serverCfg.system.build.toplevel.drvPath}" > "$out"
+              echo "Evaluated wych NixOS config: ${builtins.unsafeDiscardStringContext serverCfg.system.build.toplevel.drvPath}" > "$out"
             '';
 
           # Verify zero ntfy tokens or password hashes enter /nix/store (NFR-SEC-008, H2).
@@ -242,7 +242,7 @@
           # Test soft-serve pre-receive hook on a throwaway bare repo: allow FF, block force-push & branch deletion.
           soft-serve-pre-receive-hook =
             let
-              hookBin = "${serverCfg.vesperine.softServe.preReceiveHook}/bin/vesperine-soft-serve-pre-receive";
+              hookBin = "${serverCfg.wych.softServe.preReceiveHook}/bin/wych-soft-serve-pre-receive";
             in
             pkgs.runCommand "check-soft-serve-pre-receive-hook"
               {
@@ -293,8 +293,8 @@
           # Verify Miniflux Dracula-Sakura CSS sync script applies stylesheet once and is idempotent on re-run.
           miniflux-theme-sync-idempotent =
             let
-              syncBin = "${serverCfg.vesperine.miniflux.themeSyncScript}/bin/vesperine-miniflux-theme-sync";
-              expectedCss = serverCfg.vesperine.theme.minifluxCss;
+              syncBin = "${serverCfg.wych.miniflux.themeSyncScript}/bin/wych-miniflux-theme-sync";
+              expectedCss = serverCfg.wych.theme.minifluxCss;
             in
             pkgs.runCommand "check-miniflux-theme-sync-idempotent"
               {

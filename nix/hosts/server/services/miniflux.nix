@@ -7,12 +7,12 @@
   ...
 }:
 let
-  inherit (config.vesperine.site) domain;
+  inherit (config.wych.site) domain;
   listenAddr = "127.0.0.1:${toString ports.loopback.miniflux}";
-  minifluxCss = config.vesperine.theme.minifluxCss;
+  minifluxCss = config.wych.theme.minifluxCss;
 
   themeSyncScript = pkgs.writeShellApplication {
-    name = "vesperine-miniflux-theme-sync";
+    name = "wych-miniflux-theme-sync";
     runtimeInputs = [
       pkgs.curl
       pkgs.jq
@@ -82,7 +82,7 @@ let
   };
 in
 {
-  options.vesperine.miniflux.themeSyncScript = lib.mkOption {
+  options.wych.miniflux.themeSyncScript = lib.mkOption {
     type = lib.types.package;
     readOnly = true;
     default = themeSyncScript;
@@ -149,7 +149,7 @@ in
           User = "miniflux";
           Group = "miniflux";
           EnvironmentFile = "/run/secrets/miniflux-admin";
-          ExecStart = "${themeSyncScript}/bin/vesperine-miniflux-theme-sync";
+          ExecStart = "${themeSyncScript}/bin/wych-miniflux-theme-sync";
         };
       };
     };

@@ -10,31 +10,31 @@ const app = new cdk.App();
 const configFile = app.node.tryGetContext('configFile') as string | undefined;
 const config = loadConfig(configFile);
 
-const replicaStack = new ReplicaStack(app, 'VesperCloudReplicaStack', {
+const replicaStack = new ReplicaStack(app, 'WychHollowReplicaStack', {
   env: {
     account: config.accountId,
     region: config.replicaRegion,
   },
   config,
-  description: 'Cross-region S3 photo and drive replica stack for vesper-cloud',
+  description: 'Cross-region S3 photo and drive replica stack for wychhollow',
 });
 
-const mainStack = new SelfhostStack(app, 'VesperCloudStack', {
+const mainStack = new SelfhostStack(app, 'WychHollowStack', {
   env: {
     account: config.accountId,
     region: config.awsRegion,
   },
   config,
-  description: 'Primary AWS infrastructure stack for vesper-cloud (vesperine)',
+  description: 'Primary AWS infrastructure stack for wychhollow (wych)',
 });
 
-const healthStack = new HealthStack(app, 'VesperCloudHealthStack', {
+const healthStack = new HealthStack(app, 'WychHollowHealthStack', {
   env: {
     account: config.accountId,
     region: HEALTH_STACK_REGION,
   },
   config,
-  description: 'us-east-1 Route 53 public endpoint health checks and alarms for vesperine',
+  description: 'us-east-1 Route 53 public endpoint health checks and alarms for wych',
 });
 
 mainStack.addStackDependency(replicaStack);

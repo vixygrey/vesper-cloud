@@ -6,7 +6,7 @@
   ...
 }:
 let
-  inherit (config.vesperine.site)
+  inherit (config.wych.site)
     domain
     bucketPrefix
     awsRegion

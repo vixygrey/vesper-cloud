@@ -13,7 +13,7 @@ function synthMainTemplate(overrides: Partial<SelfhostConfig> = {}): Template {
   const app = createTestApp();
   const base = loadConfig('config.example.json');
   const config: SelfhostConfig = { ...base, ...overrides };
-  const stack = new SelfhostStack(app, 'VesperCloudStack', {
+  const stack = new SelfhostStack(app, 'WychHollowStack', {
     env: { account: config.accountId, region: config.awsRegion },
     config,
   });
@@ -70,7 +70,7 @@ describe('NixCacheConstruct and DeployConstruct', () => {
 
   test('CI deploy OIDC role is strictly locked to main branch and scoped to nix-cache, /deploy/*, and Selfhost-Switch on selfhost=server', () => {
     template.hasResourceProperties('AWS::IAM::Role', {
-      RoleName: 'VesperCloud-GithubNixDeploy-Role',
+      RoleName: 'WychHollow-GithubNixDeploy-Role',
       AssumeRolePolicyDocument: {
         Statement: [
           Match.objectLike({
@@ -80,7 +80,7 @@ describe('NixCacheConstruct and DeployConstruct', () => {
               StringEquals: {
                 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
                 'token.actions.githubusercontent.com:sub':
-                  'repo:vixygrey/vesper-cloud:ref:refs/heads/main',
+                  'repo:vixygrey/wychhollow:ref:refs/heads/main',
               },
             },
           }),
@@ -96,7 +96,7 @@ describe('NixCacheConstruct and DeployConstruct', () => {
             Sid: 'WriteDeploySystemPathParam',
             Effect: 'Allow',
             Action: ['ssm:GetParameter', 'ssm:PutParameter'],
-            Resource: 'arn:aws:ssm:us-west-2:123456789012:parameter/vesper-cloud/deploy/*',
+            Resource: 'arn:aws:ssm:us-west-2:123456789012:parameter/wychhollow/deploy/*',
           }),
           Match.objectLike({
             Sid: 'SendSelfhostSwitchDocument',
@@ -178,7 +178,7 @@ describe('NixCacheConstruct and DeployConstruct', () => {
     });
 
     template.hasResourceProperties('AWS::IAM::Role', {
-      RoleName: 'VesperCloud-GithubAmiBuild-Role',
+      RoleName: 'WychHollow-GithubAmiBuild-Role',
       AssumeRolePolicyDocument: {
         Statement: [
           Match.objectLike({
@@ -188,9 +188,9 @@ describe('NixCacheConstruct and DeployConstruct', () => {
               StringEquals: {
                 'token.actions.githubusercontent.com:aud': 'sts.amazonaws.com',
                 'token.actions.githubusercontent.com:sub':
-                  'repo:vixygrey/vesper-cloud:ref:refs/heads/main',
+                  'repo:vixygrey/wychhollow:ref:refs/heads/main',
                 'token.actions.githubusercontent.com:job_workflow_ref':
-                  'vixygrey/vesper-cloud/.github/workflows/ami.yml@refs/heads/main',
+                  'vixygrey/wychhollow/.github/workflows/ami.yml@refs/heads/main',
               },
             },
           }),

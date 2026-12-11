@@ -1,9 +1,9 @@
-name: Release vesperine Host Binary
+name: Release wych Host Binary
 
 on:
   push:
     tags:
-      - "vesperine-v*"
+      - "wych-v*"
   workflow_dispatch:
 
 permissions:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   build-arm64-musl:
-    name: Build static aarch64-unknown-linux-musl vesperine
+    name: Build static aarch64-unknown-linux-musl wych
     runs-on: ubuntu-24.04-arm
     defaults:
       run:
@@ -41,7 +41,7 @@ jobs:
           CC_aarch64_unknown_linux_musl: musl-gcc
         run: |
           cargo build --release --locked --target aarch64-unknown-linux-musl
-          BIN="target/aarch64-unknown-linux-musl/release/vesperine"
+          BIN="target/aarch64-unknown-linux-musl/release/wych"
           file "${BIN}"
           if ldd "${BIN}" >/dev/null 2>&1; then
             echo "ERROR: Expected statically linked binary, got dynamic dependencies:" >&2
@@ -49,15 +49,15 @@ jobs:
             exit 1
           fi
           mkdir -p ../dist
-          cp "${BIN}" ../dist/vesperine-aarch64-unknown-linux-musl
-          (cd ../dist && sha256sum vesperine-aarch64-unknown-linux-musl > vesperine-aarch64-unknown-linux-musl.sha256)
-          cat ../dist/vesperine-aarch64-unknown-linux-musl.sha256
+          cp "${BIN}" ../dist/wych-aarch64-unknown-linux-musl
+          (cd ../dist && sha256sum wych-aarch64-unknown-linux-musl > wych-aarch64-unknown-linux-musl.sha256)
+          cat ../dist/wych-aarch64-unknown-linux-musl.sha256
 
       - name: Publish GitHub Release on tag
-        if: startsWith(github.ref, 'refs/tags/vesperine-v')
+        if: startsWith(github.ref, 'refs/tags/wych-v')
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           files: |
-            dist/vesperine-aarch64-unknown-linux-musl
-            dist/vesperine-aarch64-unknown-linux-musl.sha256
+            dist/wych-aarch64-unknown-linux-musl
+            dist/wych-aarch64-unknown-linux-musl.sha256
           generate_release_notes: true

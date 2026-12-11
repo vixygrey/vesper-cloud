@@ -8,7 +8,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::secret::SecretString;
 
-pub const DEFAULT_SSM_PREFIX: &str = "/vesper-cloud/secrets";
+pub const DEFAULT_SSM_PREFIX: &str = "/wychhollow/secrets";
 pub const DEFAULT_OUTPUT_DIR: &str = "/run/secrets";
 
 /// Static UID/GID mapping mirroring `nix/hosts/server/users.nix` so secrets are owned
@@ -25,8 +25,8 @@ pub const OWNER_ROOT: ServiceOwner = ServiceOwner {
     uid: 0,
     gid: 0,
 };
-pub const OWNER_VESPERINE: ServiceOwner = ServiceOwner {
-    user: "vesperine",
+pub const OWNER_WYCH: ServiceOwner = ServiceOwner {
+    user: "wych",
     uid: 1000,
     gid: 1000,
 };
@@ -103,7 +103,7 @@ pub const SECRET_SPECS: &[SecretSpec] = &[
     SecretSpec {
         ssm_suffix: "ssh/admin_authorized_keys",
         file_name: "ssh-admin-authorized-keys",
-        owner: OWNER_VESPERINE,
+        owner: OWNER_WYCH,
     },
     SecretSpec {
         ssm_suffix: "restic/password",
@@ -178,7 +178,7 @@ pub async fn run_secrets(prefix: &str, output_dir: &Path, skip_chown: bool) -> R
     let params = fetch_ssm_parameters(&client, prefix).await?;
     let count = materialize_secrets(prefix, &params, output_dir, skip_chown)?;
     println!(
-        "vesperine secrets: materialized {count} secret file(s) into {}",
+        "wych secrets: materialized {count} secret file(s) into {}",
         output_dir.display()
     );
     Ok(())
@@ -291,7 +291,7 @@ pub fn build_ntfy_env(
 
     let mut tokens = Vec::new();
     if let Some(t) = server_token {
-        tokens.push(format!("server:{t}:vesperine-host"));
+        tokens.push(format!("server:{t}:wych-host"));
     }
     if let Some(t) = desktop_token {
         tokens.push(format!("desktop:{t}:desktop-agents-bisync"));
@@ -402,33 +402,33 @@ mod tests {
         let dir = tempdir().expect("tempdir");
         let mut params = BTreeMap::new();
         params.insert(
-            "/vesper-cloud/secrets/wireguard/server_private_key".into(),
+            "/wychhollow/secrets/wireguard/server_private_key".into(),
             SecretString::new("wg-priv-placeholder"),
         );
         params.insert(
-            "/vesper-cloud/secrets/ssh/admin_authorized_keys".into(),
+            "/wychhollow/secrets/ssh/admin_authorized_keys".into(),
             SecretString::new("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIPlaceholder admin@example.com"),
         );
         params.insert(
-            "/vesper-cloud/secrets/ntfy/admin_password_hash".into(),
+            "/wychhollow/secrets/ntfy/admin_password_hash".into(),
             SecretString::new("$2a$10$placeholderadminhash"),
         );
         params.insert(
-            "/vesper-cloud/secrets/ntfy/server_password_hash".into(),
+            "/wychhollow/secrets/ntfy/server_password_hash".into(),
             SecretString::new("$2a$10$placeholderserverhash"),
         );
         params.insert(
-            "/vesper-cloud/secrets/ntfy/server_token".into(),
+            "/wychhollow/secrets/ntfy/server_token".into(),
             SecretString::new("tk_server_placeholder"),
         );
         params.insert(
-            "/vesper-cloud/secrets/ntfy/desktop_token".into(),
+            "/wychhollow/secrets/ntfy/desktop_token".into(),
             SecretString::new("tk_desktop_placeholder"),
         );
         // Unrelated or CI-deploy parameter outside allowlist must be ignored
         params.insert(
-            "/vesper-cloud/deploy/system-path".into(),
-            SecretString::new("/nix/store/00000000000000000000000000000000-nixos-system-vesperine"),
+            "/wychhollow/deploy/system-path".into(),
+            SecretString::new("/nix/store/00000000000000000000000000000000-nixos-system-wych"),
         );
 
         let count = materialize_secrets(DEFAULT_SSM_PREFIX, &params, dir.path(), true)
@@ -440,7 +440,7 @@ mod tests {
 
         let ntfy_env = fs::read_to_string(dir.path().join("ntfy.env")).expect("ntfy.env");
         assert!(ntfy_env.contains("NTFY_AUTH_USERS=admin:$2a$10$placeholderadminhash:admin"));
-        assert!(ntfy_env.contains("server:tk_server_placeholder:vesperine-host"));
+        assert!(ntfy_env.contains("server:tk_server_placeholder:wych-host"));
         assert!(ntfy_env.contains("desktop:tk_desktop_placeholder:desktop-agents-bisync"));
         assert!(ntfy_env.contains("desktop:agents:write-only,desktop:alerts:write-only"));
         assert!(ntfy_env.contains("*:up*:write-only"));

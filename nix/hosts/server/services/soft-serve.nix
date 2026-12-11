@@ -6,12 +6,12 @@
   ...
 }:
 let
-  inherit (config.vesperine.site) domain;
+  inherit (config.wych.site) domain;
 
   # Flake-managed server-side pre-receive hook rejecting non-fast-forward (force-push) updates
   # and default-branch deletion on protected repositories (secrets, vault, chezmoi).
   preReceiveHook = pkgs.writeShellApplication {
-    name = "vesperine-soft-serve-pre-receive";
+    name = "wych-soft-serve-pre-receive";
     runtimeInputs = [ pkgs.git ];
     text = ''
       set -euo pipefail
@@ -21,12 +21,12 @@ let
         case "''${ref_name}" in
           refs/heads/main|refs/heads/master)
             if [[ "''${new_oid}" == "''${ZERO_OID}" ]]; then
-              echo "REJECTED: Deleting protected default branch ''${ref_name} is prohibited on vesperine." >&2
+              echo "REJECTED: Deleting protected default branch ''${ref_name} is prohibited on wych." >&2
               exit 1
             fi
             if [[ "''${old_oid}" != "''${ZERO_OID}" ]]; then
               if ! git merge-base --is-ancestor "''${old_oid}" "''${new_oid}"; then
-                echo "REJECTED: Non-fast-forward push to protected branch ''${ref_name} is prohibited on vesperine." >&2
+                echo "REJECTED: Non-fast-forward push to protected branch ''${ref_name} is prohibited on wych." >&2
                 exit 1
               fi
             fi
@@ -38,12 +38,12 @@ let
 
   # Optional allowlisted post-receive GitHub mirror hook (disabled unless repo name is listed).
   postReceiveMirrorHook = pkgs.writeShellApplication {
-    name = "vesperine-soft-serve-post-receive-mirror";
+    name = "wych-soft-serve-post-receive-mirror";
     runtimeInputs = [ pkgs.git ];
     text = ''
       set -euo pipefail
 
-      ALLOWLIST="/etc/vesperine/soft-serve/mirror-allowlist"
+      ALLOWLIST="/etc/wych/soft-serve/mirror-allowlist"
       if [[ ! -r "''${ALLOWLIST}" ]]; then
         exit 0
       fi
@@ -57,8 +57,8 @@ let
     '';
   };
 
-  welcomeReadme = pkgs.writeText "vesperine-soft-serve-welcome.md" ''
-    # 🌙 vesperine · private git sanctum
+  welcomeReadme = pkgs.writeText "wych-soft-serve-welcome.md" ''
+    # 🍄 wych · private git sanctum
 
     VPN-only Git hosting (`git.${domain}:22` SSH · `https://git.${domain}` HTTPS).
 
@@ -74,7 +74,7 @@ let
 in
 {
   # Expose hook derivation for `nix flake check` bare-repo integration test.
-  options.vesperine.softServe.preReceiveHook = lib.mkOption {
+  options.wych.softServe.preReceiveHook = lib.mkOption {
     type = lib.types.package;
     readOnly = true;
     default = preReceiveHook;
@@ -85,7 +85,7 @@ in
     services.soft-serve = {
       enable = true;
       settings = {
-        name = "vesperine";
+        name = "wych";
         log_format = "text";
         ssh = {
           listen_addr = "10.8.0.1:${toString ports.vpn.softServeSsh}";
@@ -113,11 +113,10 @@ in
     };
 
     environment.etc = {
-      "vesperine/soft-serve/hooks/pre-receive".source =
-        "${preReceiveHook}/bin/vesperine-soft-serve-pre-receive";
-      "vesperine/soft-serve/hooks/post-receive-mirror".source =
-        "${postReceiveMirrorHook}/bin/vesperine-soft-serve-post-receive-mirror";
-      "vesperine/soft-serve/WELCOME.md".source = welcomeReadme;
+      "wych/soft-serve/hooks/pre-receive".source = "${preReceiveHook}/bin/wych-soft-serve-pre-receive";
+      "wych/soft-serve/hooks/post-receive-mirror".source =
+        "${postReceiveMirrorHook}/bin/wych-soft-serve-post-receive-mirror";
+      "wych/soft-serve/WELCOME.md".source = welcomeReadme;
     };
 
     systemd = {
@@ -159,7 +158,7 @@ in
               HOOK_DIR="/srv/soft-serve/repos/''${repo}.git/hooks"
               if [[ -d "/srv/soft-serve/repos/''${repo}.git" ]]; then
                 mkdir -p "''${HOOK_DIR}"
-                ln -sfn /etc/vesperine/soft-serve/hooks/pre-receive "''${HOOK_DIR}/pre-receive"
+                ln -sfn /etc/wych/soft-serve/hooks/pre-receive "''${HOOK_DIR}/pre-receive"
               fi
             done
           '';

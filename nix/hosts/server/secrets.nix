@@ -13,10 +13,10 @@
     ];
   };
 
-  # Materializes SSM /vesper-cloud/secrets/* (isolated from CI-writable /vesper-cloud/deploy/*)
+  # Materializes SSM /wychhollow/secrets/* (isolated from CI-writable /wychhollow/deploy/*)
   # onto tmpfs /run/secrets with atomic mode 0400 and pinned service UID ownership (ADR-0021).
   systemd.services.selfhost-secrets = {
-    description = "Materialize SSM /vesper-cloud/secrets/* onto tmpfs /run/secrets via vesperine";
+    description = "Materialize SSM /wychhollow/secrets/* onto tmpfs /run/secrets via wych";
     wantedBy = [ "multi-user.target" ];
     after = [
       "network-online.target"
@@ -29,7 +29,7 @@
       Type = "oneshot";
       RemainAfterExit = true;
       UMask = "0077";
-      ExecStart = "${pkgs.vesperine}/bin/vesperine secrets --prefix /vesper-cloud/secrets --output-dir /run/secrets";
+      ExecStart = "${pkgs.wych}/bin/wych secrets --prefix /wychhollow/secrets --output-dir /run/secrets";
     };
   };
 }

@@ -59,7 +59,7 @@ jobs:
           SHORT_SHA="$(git rev-parse --short=12 HEAD)"
           DATE_UTC="$(date -u +%Y%m%dT%H%M%SZ)"
           SUFFIX="${{ inputs.ami_name_suffix }}"
-          AMI_NAME="vesperine-nixos-arm64-${DATE_UTC}-${SHORT_SHA}${SUFFIX:+-${SUFFIX}}"
+          AMI_NAME="wych-nixos-arm64-${DATE_UTC}-${SHORT_SHA}${SUFFIX:+-${SUFFIX}}"
           echo "image_file=${IMAGE_FILE}" >> "${GITHUB_OUTPUT}"
           echo "image_format=${EXT}" >> "${GITHUB_OUTPUT}"
           echo "ami_name=${AMI_NAME}" >> "${GITHUB_OUTPUT}"
@@ -136,7 +136,7 @@ jobs:
           AMI_ID="$(aws ec2 register-image \
             --region "${AWS_REGION}" \
             --name "${AMI_NAME}" \
-            --description "vesperine NixOS ARM64 UEFI image (flake ${GITHUB_SHA})" \
+            --description "wych NixOS ARM64 UEFI image (flake ${GITHUB_SHA})" \
             --architecture arm64 \
             --virtualization-type hvm \
             --ena-support \
@@ -152,7 +152,7 @@ jobs:
             --resources "${AMI_ID}" "${SNAPSHOT_ID}" \
             --tags \
               "Key=Name,Value=${AMI_NAME}" \
-              "Key=Project,Value=vesper-cloud" \
+              "Key=Project,Value=wychhollow" \
               "Key=FlakeRev,Value=${GITHUB_SHA}"
 
           echo "ami_id=${AMI_ID}" >> "${GITHUB_OUTPUT}"

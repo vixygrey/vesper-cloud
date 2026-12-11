@@ -19,7 +19,7 @@
     ./services/miniflux.nix
     ./services/atuin.nix
   ];
-  networking.hostName = lib.mkForce "vesperine";
+  networking.hostName = lib.mkForce "wych";
   time.timeZone = "UTC";
 
   # All updates arrive through reviewed flake.lock PRs + CI binary cache + Selfhost-Switch.
@@ -37,7 +37,7 @@
       auto-optimise-store = true;
       trusted-users = [
         "root"
-        "vesperine"
+        "wych"
       ];
     };
 
@@ -69,7 +69,7 @@
     };
   };
   environment.systemPackages = with pkgs; [
-    vesperine
+    wych
     git
     jq
     curl

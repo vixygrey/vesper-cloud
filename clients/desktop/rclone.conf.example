@@ -1,12 +1,12 @@
-# rclone crypt client configuration template for vesper-cloud (ADR-0019, SDS §4.11)
+# rclone crypt client configuration template for wychhollow (ADR-0019, SDS §4.11)
 # Verified against rclone v1.76.1 (AWS SDK for Go v2).
 #
 # Install to: ~/.config/rclone/rclone.conf (mode 0600, NEVER commit real keys or bucket prefixes)
 #
 # Prerequisites:
 #   1. Configure two AWS IAM Identity Center profiles in ~/.aws/config:
-#      - [profile vesper-drive]   (Permission set: DriveSync)
-#      - [profile vesper-archive] (Permission set: ArchiveWrite; desktop only)
+#      - [profile wychhollow-drive]   (Permission set: DriveSync)
+#      - [profile wychhollow-archive] (Permission set: ArchiveWrite; desktop only)
 #   2. Generate distinct high-entropy passphrases and salts for drive-crypt and archive-crypt
 #      (e.g. `openssl rand -base64 36`), store them in your Git-synced secret manager AND
 #      offline escrow (docs/runbooks/crypt-key-escrow.md), then obscure each value with:
@@ -15,16 +15,16 @@
 #
 # Credential note:
 #   `env_auth = true` paired with `profile` natively reads IAM Identity Center SSO sessions
-#   from ~/.aws/config via AWS SDK for Go v2. Run `aws sso login --profile vesper-drive`
-#   (or `vesper-archive`) when sessions expire. If an older environment cannot load SSO
+#   from ~/.aws/config via AWS SDK for Go v2. Run `aws sso login --profile wychhollow-drive`
+#   (or `wychhollow-archive`) when sessions expire. If an older environment cannot load SSO
 #   profiles directly, wrap invocations with:
-#     eval "$(aws configure export-credentials --profile vesper-drive --format env)"
+#     eval "$(aws configure export-credentials --profile wychhollow-drive --format env)"
 
 [drive-s3]
 type = s3
 provider = AWS
 env_auth = true
-profile = vesper-drive
+profile = wychhollow-drive
 region = us-west-2
 server_side_encryption = AES256
 # Prevent bucket creation/mutation attempts (explicitly denied by DriveSync IAM policy)
@@ -44,7 +44,7 @@ password2 = REPLACE_WITH_RCLONE_OBSCURED_DRIVE_SALT
 type = s3
 provider = AWS
 env_auth = true
-profile = vesper-archive
+profile = wychhollow-archive
 region = us-west-2
 storage_class = DEEP_ARCHIVE
 server_side_encryption = AES256

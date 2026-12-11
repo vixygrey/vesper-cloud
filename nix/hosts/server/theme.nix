@@ -20,7 +20,7 @@ let
       <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <title>${code} · ${title} · vesperine</title>
+        <title>${code} · ${title} · wych</title>
         <style>
           :root {
             color-scheme: dark;
@@ -68,15 +68,15 @@ let
       </head>
       <body>
         <main>
-          <h1>🌙 ${code} · ${title}</h1>
+          <h1>🍄 ${code} · ${title}</h1>
           <p>${message}</p>
-          <footer>vesperine</footer>
+          <footer>wych</footer>
         </main>
       </body>
       </html>
     '';
 
-  errorPagesDir = pkgs.runCommand "vesperine-error-pages" { } ''
+  errorPagesDir = pkgs.runCommand "wych-error-pages" { } ''
     mkdir -p "$out"
     cat > "$out/403.html" <<'EOF'
     ${mkErrorPage {
@@ -103,12 +103,12 @@ let
     ${mkErrorPage {
       code = "503";
       title = "Maintenance";
-      message = "vesperine is applying a scheduled switch. Service will resume shortly.";
+      message = "wych is applying a scheduled switch. Service will resume shortly.";
     }}
     EOF
   '';
 
-  minifluxCss = pkgs.writeText "vesperine-miniflux.css" ''
+  minifluxCss = pkgs.writeText "wych-miniflux.css" ''
     :root {
       --body-background-color: ${c.bg};
       --body-color: ${c.fg};
@@ -137,7 +137,7 @@ let
   '';
 in
 {
-  options.vesperine.theme = {
+  options.wych.theme = {
     palette = lib.mkOption {
       type = lib.types.attrsOf lib.types.str;
       readOnly = true;

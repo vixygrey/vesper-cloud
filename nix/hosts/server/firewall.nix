@@ -5,10 +5,10 @@
   ...
 }:
 let
-  uplink = config.vesperine.network.uplinkInterface;
+  uplink = config.wych.network.uplinkInterface;
 in
 {
-  options.vesperine.network.uplinkInterface = lib.mkOption {
+  options.wych.network.uplinkInterface = lib.mkOption {
     type = lib.types.str;
     default = "ens5";
     description = "Primary EC2 uplink network interface name (e.g. ens5 on AWS Nitro instances).";
@@ -19,7 +19,7 @@ in
     networking.firewall.enable = false;
     networking.nftables = {
       enable = true;
-      tables.vesperine = {
+      tables.wych = {
         family = "inet";
         content = ''
           chain input {

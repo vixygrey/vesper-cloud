@@ -1,9 +1,9 @@
 # Implementation Task Plan
 
-- **Project:** `vesper-cloud`
-- **Status:** Specifications & ADRs Complete through `ADR-0021` (NixOS Host + VPN-Only Services + Dracula-Sakura `vesperine` Theme); Ready for NixOS Foundation & CDK Alignment
+- **Project:** `wychhollow`
+- **Status:** Specifications & ADRs Complete through `ADR-0021` (NixOS Host + VPN-Only Services + Dracula-Sakura `wych` Theme); Ready for NixOS Foundation & CDK Alignment
 - **Precedence:** Tracks execution order; implementation details follow [`specs/design.md`](./design.md) and acceptance criteria follow [`specs/requirements.md`](./requirements.md)
-- **Host Platform:** **NixOS** (`nixos-26.11` flake, hostname **`vesperine`**, 100% native systemd-sandboxed services, zero OCI containers) built in CI + signed S3 cache + `Selfhost-Switch` pull deploy; **AWS CDK (TypeScript)** owns all AWS resources
+- **Host Platform:** **NixOS** (`nixos-26.11` flake, hostname **`wych`**, 100% native systemd-sandboxed services, zero OCI containers) built in CI + signed S3 cache + `Selfhost-Switch` pull deploy; **AWS CDK (TypeScript)** owns all AWS resources
 
 ---
 
@@ -12,7 +12,7 @@
 ```mermaid
 flowchart LR
     P0["Phase 0: Architecture, ADRs (0001-0021) & Specs (Done)"] --> P05["Phase 0.5: NixOS Flake, Theme Input, CI Cache/AMI, OIDC & Selfhost-Switch"]
-    P05 --> P35["Phase 3.5: CDK Alignment (ADR-0019/0021) + Native Services (vesperine, soft-serve, Caddy DNS-01, Stalwart VTODO, Miniflux, Atuin, rclone crypt)"]
+    P05 --> P35["Phase 3.5: CDK Alignment (ADR-0019/0021) + Native Services (wych, soft-serve, Caddy DNS-01, Stalwart VTODO, Miniflux, Atuin, rclone crypt)"]
     P35 --> P4["Phase 4: Ente API-Only (photos-api.) on Shared PostgreSQL + S3"]
     P4 --> P5["Phase 5: Health Timers, Client Docs, Runbooks, Verify, Go-Live Drills & 7-Day Sizing Check"]
 ```
@@ -20,12 +20,12 @@ flowchart LR
 | Phase | Milestone | Key Deliverables |
 |---|---|---|
 | **Phase 0** | Architecture, ADRs & Specs *(Completed)* | `OVERVIEW.md`, `specs/adr/0001-*.md` to `0021-*.md`, `specs/requirements.md`, `specs/design.md`, `AGENTS.md`, `README.md` |
-| **Phase 0.5** | Guardrails *(Done)* & NixOS Flake Foundation *(ADR-0020, ADR-0021)* | `flake.nix` (`nixos-26.11` + `vixygrey-linux-setup` palette input), `vesperine` host/theme/Home Manager skeleton, `nixfmt`/`statix`/`deadnix`/`nix flake check`, `.github/workflows/{nix,ami,flake-update}.yml`, CDK `NixCacheConstruct` & `DeployConstruct` (OIDC + `Selfhost-Switch` + AMI build role), bootable custom AMI, and SSM rollback test |
-| **Phase 3.5** | CDK Alignment, `rclone crypt`, `vesperine` Binary & Native Services Cutover | 6-port SG (no public 22/80), public-only Route 53 A records (`mail`, `ntfy`), Route 53 health checks, `vesperine-*` alarms, `-drive`/`-drive-replica`/Object-Lock `-archive`, Identity Center `DriveSync`/`ArchiveWrite`, `rclone crypt` client templates, `vesperine` Rust crate (`secrets`, `digest`, `motd`), native `blocky`, `caddy` (wildcard `*.<domain>` DNS-01 + Dracula-Sakura error pages), `soft-serve` (SSH `:22` + HTTPS Git + CI-tested `pre-receive` hooks), `ntfy` (`alerts`/`digest`/`agents`), `stalwart` 1.x + CalDAV VTODO tasks, shared `postgresql_16`, `miniflux` (+ Dracula-Sakura CSS API sync), `atuin`, `backup.nix` (`rustic`/`restic`), and removal of superseded Ubuntu `host/` Quadlets |
+| **Phase 0.5** | Guardrails *(Done)* & NixOS Flake Foundation *(ADR-0020, ADR-0021)* | `flake.nix` (`nixos-26.11` + `vixygrey-linux-setup` palette input), `wych` host/theme/Home Manager skeleton, `nixfmt`/`statix`/`deadnix`/`nix flake check`, `.github/workflows/{nix,ami,flake-update}.yml`, CDK `NixCacheConstruct` & `DeployConstruct` (OIDC + `Selfhost-Switch` + AMI build role), bootable custom AMI, and SSM rollback test |
+| **Phase 3.5** | CDK Alignment, `rclone crypt`, `wych` Binary & Native Services Cutover | 6-port SG (no public 22/80), public-only Route 53 A records (`mail`, `ntfy`), Route 53 health checks, `wych-*` alarms, `-drive`/`-drive-replica`/Object-Lock `-archive`, Identity Center `DriveSync`/`ArchiveWrite`, `rclone crypt` client templates, `wych` Rust crate (`secrets`, `digest`, `motd`), native `blocky`, `caddy` (wildcard `*.<domain>` DNS-01 + Dracula-Sakura error pages), `soft-serve` (SSH `:22` + HTTPS Git + CI-tested `pre-receive` hooks), `ntfy` (`alerts`/`digest`/`agents`), `stalwart` 1.x + CalDAV VTODO tasks, shared `postgresql_16`, `miniflux` (+ Dracula-Sakura CSS API sync), `atuin`, `backup.nix` (`rustic`/`restic`), and removal of superseded Ubuntu `host/` Quadlets |
 | **Phase 4** | Ente Photos API-Only (VPN-Only) | Native `services.ente` (`museum` API at `photos-api.`) on shared `postgresql_16` + S3, `ADR-0003` IMDSv2 outcome, Electron desktop CORS verification (`ADR-0021` `## Outcome`), `us-east-2` photo replication check |
-| **Phase 5** | Health Timers, Client Docs, Runbooks, Verify, Go-Live Drills & Sizing | NixOS `disk-check`/`cert-check`/`vesperine-digest` timers, `clients/` protocol docs, complete runbooks (incl. `rollback`, `kernel-reboot`, `cache-gc`, `crypt-key-escrow` w/ Atuin key, `archive-restore`, `git-migration` off GitHub, `lost-device`), `scripts/verify.sh` (6-port `nmap`, `systemd-analyze security <= 4.0`), mandatory restore/`bisync`/Deep Archive drills (`T5.6`), and 7-day memory sizing check for `t4g.small` option (`T5.7`) |
+| **Phase 5** | Health Timers, Client Docs, Runbooks, Verify, Go-Live Drills & Sizing | NixOS `disk-check`/`cert-check`/`wych-digest` timers, `clients/` protocol docs, complete runbooks (incl. `rollback`, `kernel-reboot`, `cache-gc`, `crypt-key-escrow` w/ Atuin key, `archive-restore`, `git-migration` off GitHub, `lost-device`), `scripts/verify.sh` (6-port `nmap`, `systemd-analyze security <= 4.0`), mandatory restore/`bisync`/Deep Archive drills (`T5.6`), and 7-day memory sizing check for `t4g.small` option (`T5.7`) |
 
-> **Status note on Phases 1–3 (`M5`):** `[x]` in Phases 1–3 marks the merged Ubuntu/Quadlet implementation, which was never deployed to AWS and is retired before Phase 0.5 NixOS work begins. All live deployment starts fresh on NixOS (`vesperine`) via Phase 0.5 and Phase 3.5.
+> **Status note on Phases 1–3 (`M5`):** `[x]` in Phases 1–3 marks the merged Ubuntu/Quadlet implementation, which was never deployed to AWS and is retired before Phase 0.5 NixOS work begins. All live deployment starts fresh on NixOS (`wych`) via Phase 0.5 and Phase 3.5.
 
 ---
 
@@ -57,22 +57,22 @@ flowchart LR
     - Create `renovate.json` with a custom `regex` manager matching Podman Quadlet `Image=...` lines in `host/quadlets/*.container`, plus `npm` (`cdk/package.json`) and `github-actions`, enforcing `pinDigests: true` and conventional commit titles (`chore(deps): ...`).
   - **Verification:** Run `.githooks/pre-commit` against staged files and validate `renovate.json` JSON syntax.
 
-- [x] **T0.5.3: Scaffold NixOS Flake (`vesperine`), Dracula-Sakura Palette Input, Home Manager Admin Shell, and Nix CI (`ADR-0020`, `ADR-0021`)** (`#55`)
+- [x] **T0.5.3: Scaffold NixOS Flake (`wych`), Dracula-Sakura Palette Input, Home Manager Admin Shell, and Nix CI (`ADR-0020`, `ADR-0021`)** (`#55`)
   - **Files:** `flake.nix`, `flake.lock`, `nix/hosts/server/{default,hardware-ec2,users,firewall,wireguard,secrets,theme}.nix`, `nix/lib/{hardening,hostnames,ports}.nix`, `.github/workflows/nix.yml`, `.github/workflows/flake-update.yml`
   - **Traces:** `FR-HOST-001`, `FR-HOST-002`, `FR-NET-002`, `FR-THEME-001`, `NFR-SEC-005`, `NFR-SEC-007`, `NFR-SEC-008`; SDS §3.1-§3.3, §4.10; ADR-0020, ADR-0021
   - **Work:**
-    - Pin `nixpkgs` (`nixos-26.11`) and `linux-setup` (`github:vixygrey/vixygrey-linux-setup`, `flake = false`) in `flake.lock`; set `networking.hostName = "vesperine"`, `virtualisation.amazon-init.enable = false`, `services.amazon-ssm-agent.enable = true` (explicit), `system.autoUpgrade.enable = false`, `boot.loader.*.configurationLimit = 10`, weekly `nix.gc` (30d), store optimisation, `/srv` by-label mount, 2 GiB swapfile, `chrony` (`169.254.169.123`), `journald` 14d/256M cap, `services.openssh` strictly on `10.8.0.1:2222`, declarative 6-port `networking.nftables` (no public TCP 22 or 80), and `users.nix` static UIDs/GIDs + Home Manager Dracula-Sakura Starship/`btop`/`bat`.
-    - Implement `nix/lib/ports.nix` (single loopback/VPN port registry with uniqueness assertion), `theme.nix` reading `theme/palette.json` (zero hard-coded hex colors), `selfhost-secrets.service` (SSM `/vesper-cloud/secrets/*` -> tmpfs `/run/secrets` `0400`), and `nix/lib/hardening.nix` (`<= 4.0` exposure).
-    - Add `.github/workflows/nix.yml` (`nix fmt -- --check`, `statix check`, `deadnix`, `nix flake check`, ARM64 `toplevel` build, signing into `${bucketPrefix}-nix-cache`, SSM `/vesper-cloud/deploy/system-path` update, and `Selfhost-Switch` on `main`) and weekly `flake-update.yml`.
+    - Pin `nixpkgs` (`nixos-26.11`) and `linux-setup` (`github:vixygrey/vixygrey-linux-setup`, `flake = false`) in `flake.lock`; set `networking.hostName = "wych"`, `virtualisation.amazon-init.enable = false`, `services.amazon-ssm-agent.enable = true` (explicit), `system.autoUpgrade.enable = false`, `boot.loader.*.configurationLimit = 10`, weekly `nix.gc` (30d), store optimisation, `/srv` by-label mount, 2 GiB swapfile, `chrony` (`169.254.169.123`), `journald` 14d/256M cap, `services.openssh` strictly on `10.8.0.1:2222`, declarative 6-port `networking.nftables` (no public TCP 22 or 80), and `users.nix` static UIDs/GIDs + Home Manager Dracula-Sakura Starship/`btop`/`bat`.
+    - Implement `nix/lib/ports.nix` (single loopback/VPN port registry with uniqueness assertion), `theme.nix` reading `theme/palette.json` (zero hard-coded hex colors), `selfhost-secrets.service` (SSM `/wychhollow/secrets/*` -> tmpfs `/run/secrets` `0400`), and `nix/lib/hardening.nix` (`<= 4.0` exposure).
+    - Add `.github/workflows/nix.yml` (`nix fmt -- --check`, `statix check`, `deadnix`, `nix flake check`, ARM64 `toplevel` build, signing into `${bucketPrefix}-nix-cache`, SSM `/wychhollow/deploy/system-path` update, and `Selfhost-Switch` on `main`) and weekly `flake-update.yml`.
   - **Verification:** All Nix linters and `nix flake check` pass in CI; zero hard-coded hex colors in `nix/`; zero secrets appear in evaluated store derivations.
 
 - [x] **T0.5.4: Implement CDK `NixCacheConstruct`, `DeployConstruct`, Custom AMI Workflow, and Rollback Verification (`ADR-0020`)** (`#56`)
   - **Files:** `cdk/lib/constructs/{nix-cache,deploy,compute}.ts`, `cdk/lib/props.ts`, `cdk/config.example.json`, `cdk/lib/selfhost-stack.ts`, `cdk/test/*.test.ts`, `.github/workflows/ami.yml`
   - **Traces:** `FR-INFRA-004`, `FR-HOST-001`, `FR-HOST-002`, `FR-HOST-003`, `NFR-SEC-002`; SDS §2.6, §2.7, §2.12; ADR-0020
   - **Work:**
-    - Replace `ConfigBundleConstruct` + Ubuntu SSM AMI + UserData loader with `NixCacheConstruct` (`${bucketPrefix}-nix-cache`, 90d lifecycle), `DeployConstruct` (branch-locked GitHub OIDC deploy role, `Selfhost-Switch` SSM document with kernel-diff `05:30 UTC` reboot logic, manual AMI build OIDC role + `vmimport` role), custom `amiId` in config (`ami-0123456789abcdef0`), 30 GB encrypted root volume, and `Name=vesperine` + `selfhost=server` instance tags.
+    - Replace `ConfigBundleConstruct` + Ubuntu SSM AMI + UserData loader with `NixCacheConstruct` (`${bucketPrefix}-nix-cache`, 90d lifecycle), `DeployConstruct` (branch-locked GitHub OIDC deploy role, `Selfhost-Switch` SSM document with kernel-diff `05:30 UTC` reboot logic, manual AMI build OIDC role + `vmimport` role), custom `amiId` in config (`ami-0123456789abcdef0`), 30 GB encrypted root volume, and `Name=wych` + `selfhost=server` instance tags.
     - Implement manual-dispatch `.github/workflows/ami.yml` building the flake ARM64 `amazon-image`, importing snapshot, and registering private AMI.
-    - Boot an empty-but-working `vesperine` NixOS host from the custom AMI, trigger a `Selfhost-Switch` pull deploy, and verify SSM rollback to generation `N-1`.
+    - Boot an empty-but-working `wych` NixOS host from the custom AMI, trigger a `Selfhost-Switch` pull deploy, and verify SSM rollback to generation `N-1`.
   - **Verification:** CDK Jest tests pass; fresh custom AMI boots with SSM online, `Selfhost-Switch` succeeds, and rollback restores generation `N-1`.
 ---
 
@@ -96,7 +96,7 @@ flowchart LR
     - Create public edge Security Group with exactly 8 IPv4 ingress rules: TCP `22, 25, 80, 443, 465, 587, 993` and UDP `51820` (no UDP `443`, no IPv6 rules).
   - **Verification:** CDK Jest assertions for 0 NAT gateways, 1 S3 Gateway Endpoint, retained EIP, and exact 8 ingress rules.
 
-- [x] **T1.3: Implement `VesperCloudReplicaStack` and `StorageConstruct` (5 Non-Identifying Buckets + CRR)** (`#6`)
+- [x] **T1.3: Implement `WychHollowReplicaStack` and `StorageConstruct` (5 Non-Identifying Buckets + CRR)** (`#6`)
   - **Files:** `cdk/lib/replica-stack.ts`, `cdk/lib/constructs/storage.ts`
   - **Traces:** `FR-STORAGE-001`, `FR-STORAGE-002`, `FR-STORAGE-003`; SDS §2.4; ADR-0009, ADR-0012
   - **Work:**
@@ -109,8 +109,8 @@ flowchart LR
   - **Files:** `cdk/lib/constructs/secrets.ts`, `cdk/lib/constructs/config-bundle.ts`, `cdk/lib/constructs/dns-mail.ts`
   - **Traces:** `FR-INFRA-005`, `FR-NET-003`, `NFR-SEC-001`; SDS §2.5, §2.6, §2.8
   - **Work:**
-    - Define `/vesper-cloud/*` SSM paths and scoped IAM users (`ses-smtp-relay`, plus optional feature-flagged fallback users).
-    - Package `host/` as an `s3_assets.Asset` and write its URI to non-secret SSM `StringParameter` `/vesper-cloud/bundle/s3-uri` (plus host metadata including `SRV_VOLUME_ID` and `SERVICE_HOSTNAMES` to `/vesper-cloud/config/host-env`).
+    - Define `/wychhollow/*` SSM paths and scoped IAM users (`ses-smtp-relay`, plus optional feature-flagged fallback users).
+    - Package `host/` as an `s3_assets.Asset` and write its URI to non-secret SSM `StringParameter` `/wychhollow/bundle/s3-uri` (plus host metadata including `SRV_VOLUME_ID` and `SERVICE_HOSTNAMES` to `/wychhollow/config/host-env`).
     - Implement `DnsMailConstruct` so Phase 1 always creates Route 53 `A` records for all `config.serviceHostnames` (enabling Phase 1 Caddy ACME for `git.` and `ntfy.`), while gating MX/SPF/DMARC/SRV/SES behind `enableMailDnsRecords` for Phase 2.
   - **Verification:** CDK Jest assertions verifying SSM bundle URI parameter, `ses-smtp-relay` policy, and all `serviceHostnames` A records.
 
@@ -118,8 +118,8 @@ flowchart LR
   - **Files:** `cdk/lib/constructs/compute.ts`
   - **Traces:** `FR-INFRA-004`, `FR-INFRA-005`, `FR-SVC-008`, `NFR-SEC-002`; SDS §2.7; ADR-0002, ADR-0004, ADR-0005, ADR-0008
   - **Work:**
-    - Build `EC2-VesperCloud-Role` with `AmazonSSMManagedInstanceCore`, primary bucket R/W, explicit `Deny` on S3 version/bucket destruction, dual-ARN SSM read grant (`parameter/vesper-cloud` **and** `parameter/vesper-cloud/*`), condition-scoped Route 53 `_acme-challenge.*` TXT permissions, and `VesperCloud` CloudWatch namespace permission (zero Bedrock permissions).
-    - Configure LaunchTemplate (`t4g.medium`, Ubuntu 24.04 ARM64 SSM AMI, IMDSv2 hop limit `2`, `UNLIMITED` credits, 20 GB encrypted gp3 root) with **constant** UserData (< 2 KB) that installs PGP-verified AWS CLI v2, reads `/vesper-cloud/bundle/s3-uri`, and runs `bootstrap.sh`.
+    - Build `EC2-WychHollow-Role` with `AmazonSSMManagedInstanceCore`, primary bucket R/W, explicit `Deny` on S3 version/bucket destruction, dual-ARN SSM read grant (`parameter/wychhollow` **and** `parameter/wychhollow/*`), condition-scoped Route 53 `_acme-challenge.*` TXT permissions, and `WychHollow` CloudWatch namespace permission (zero Bedrock permissions).
+    - Configure LaunchTemplate (`t4g.medium`, Ubuntu 24.04 ARM64 SSM AMI, IMDSv2 hop limit `2`, `UNLIMITED` credits, 20 GB encrypted gp3 root) with **constant** UserData (< 2 KB) that installs PGP-verified AWS CLI v2, reads `/wychhollow/bundle/s3-uri`, and runs `bootstrap.sh`.
     - Attach standalone retained 40 GB gp3 encrypted `/srv` volume (`DlmSnapshot: daily`) and associate the retained Elastic IP.
   - **Verification:** CDK Jest assertions checking constant UserData (modifying a file under `host/` does not alter the LaunchTemplate resource), dual SSM ARN grant, explicit S3 `Deny`, IMDSv2 hop limit `2`, and zero `bedrock:*` permissions.
 
@@ -127,10 +127,10 @@ flowchart LR
   - **Files:** `cdk/lib/constructs/monitoring.ts`, `cdk/lib/constructs/budgets.ts`, `cdk/lib/constructs/sso-bedrock.ts`, `cdk/lib/selfhost-stack.ts`, `cdk/bin/app.ts`, `cdk/test/selfhost-stack.test.ts`
   - **Traces:** `FR-INFRA-006`, `NFR-OPS-002`, `NFR-OPS-003`; SDS §2.2, §2.9, §2.10, §5.4
   - **Work:**
-    - Implement `MonitoringConstruct` (SNS topic, 4 CloudWatch alarms including EC2 `RECOVER` on `StatusCheckFailed_System` and 26 h missing-data alarm on `VesperCloud/BackupSuccess`, DLM 04:00 UTC daily snapshot keeping 7).
+    - Implement `MonitoringConstruct` (SNS topic, 4 CloudWatch alarms including EC2 `RECOVER` on `StatusCheckFailed_System` and 26 h missing-data alarm on `WychHollow/BackupSuccess`, DLM 04:00 UTC daily snapshot keeping 7).
     - Implement `BudgetsConstruct` (total monthly cost, `UsageTypeGroup` internet egress budget, and Marketplace + Bedrock cost budget so third-party Anthropic models are captured).
     - Implement optional `SsoBedrockConstruct` (`sso.CfnPermissionSet`) synthesized when `ssoInstanceArn` is provided.
-    - Wire `VesperCloudStack` and `VesperCloudReplicaStack` in `cdk/bin/app.ts` with full Jest assertions.
+    - Wire `WychHollowStack` and `WychHollowReplicaStack` in `cdk/bin/app.ts` with full Jest assertions.
   - **Verification:** `cd cdk && npm test && npx cdk synth -c configFile=config.example.json`.
 
 ### 1.2 Key Generation, Secret Seeding, and Host Bootstrap Core
@@ -140,12 +140,12 @@ flowchart LR
   - **Traces:** `FR-INFRA-005`, `FR-NET-001`, `NFR-SEC-001`; SDS §2.5, §5.3; ADR-0001
   - **Work:**
     - `scripts/gen-wireguard.sh`: generates keypairs into `.secrets/wireguard/` and renders all private-key-bearing peer profiles strictly into `.secrets/clients/`.
-    - `scripts/seed-secrets.sh`: generates and seeds all `/vesper-cloud/*` `SecureString` parameters (including first-run app admin passwords, bcrypt hashes, and derived SigV4 SES SMTP password for `us-west-2`), storing the restic password into the user's secret manager CLI or `0600 .secrets/restic-escrow.txt` without printing it to stdout/scrollback.
-    - `scripts/deploy-host.sh`: runs `cdk deploy` and triggers SSM `SendCommand` to pull `/vesper-cloud/bundle/s3-uri` and run `bootstrap.sh` without instance replacement.
+    - `scripts/seed-secrets.sh`: generates and seeds all `/wychhollow/*` `SecureString` parameters (including first-run app admin passwords, bcrypt hashes, and derived SigV4 SES SMTP password for `us-west-2`), storing the restic password into the user's secret manager CLI or `0600 .secrets/restic-escrow.txt` without printing it to stdout/scrollback.
+    - `scripts/deploy-host.sh`: runs `cdk deploy` and triggers SSM `SendCommand` to pull `/wychhollow/bundle/s3-uri` and run `bootstrap.sh` without instance replacement.
   - **Verification:** `shellcheck` and `shfmt -d` pass on all scripts.
 
 - [x] **T1.8: Implement Host OS Hardening, Chrony, Journald Privacy Cap, `nftables`, SSH Drop-in, and `bootstrap.sh`** (`#11`)
-  - **Files:** `host/bootstrap.sh`, `host/nftables/selfhost.nft.tmpl`, `host/sysctl/99-vesper-cloud.conf`, `host/ssh/sshd_config.d/10-vesper-cloud.conf`, `host/wireguard/wg0.conf.tmpl`
+  - **Files:** `host/bootstrap.sh`, `host/nftables/selfhost.nft.tmpl`, `host/sysctl/99-wychhollow.conf`, `host/ssh/sshd_config.d/10-wychhollow.conf`, `host/wireguard/wg0.conf.tmpl`
   - **Traces:** `FR-INFRA-004`, `FR-INFRA-005`, `FR-NET-001`, `FR-NET-002`, `NFR-PRIV-001`, `NFR-RES-001`, `NFR-OPS-001`, `NFR-OPS-004`; SDS §3.1, §3.2, §3.3
   - **Work:**
     - Configure Chrony (`169.254.169.123`), journald (`SystemMaxUse=256M`, `MaxRetentionSec=14d`), `unattended-upgrades` (`05:30 UTC`), and disable `podman-auto-update.timer`.
@@ -162,7 +162,7 @@ flowchart LR
   - **Traces:** `FR-NET-003`, `FR-NET-004`, `NFR-SEC-003`, `NFR-PRIV-001`; SDS §4.1, §4.2, §4.3; ADR-0016, ADR-0017
   - **Work:**
     - Define `selfhosted.network` (`10.89.0.0/24`).
-    - Define `blocky.container` (`ghcr.io/0xerr0r/blocky:v0.38.0@sha256:...`), config rendered to `/etc/vesper-cloud/config/blocky/config.yml` from canonical `SERVICE_HOSTNAMES`.
+    - Define `blocky.container` (`ghcr.io/0xerr0r/blocky:v0.38.0@sha256:...`), config rendered to `/etc/wychhollow/config/blocky/config.yml` from canonical `SERVICE_HOSTNAMES`.
     - Define `caddy.container` (`docker.io/library/caddy:2.11.9-alpine@sha256:...`, TCP `:80` and `:443` only, access logs disabled) and `Caddyfile.tmpl` with VPN-gated admin paths.
   - **Verification:** CI `caddy validate` and `/usr/libexec/podman/quadlet -dryrun`.
 
@@ -225,16 +225,16 @@ flowchart LR
   - **Files:** `cdk/lib/props.ts`, `cdk/config.example.json`, `cdk/lib/constructs/config-bundle.ts`, `cdk/lib/constructs/compute.ts`, `cdk/test/compute.test.ts`, `cdk/test/secrets-bundle-dns.test.ts`, `host/bootstrap.sh`, `scripts/deploy-host.sh`
   - **Traces:** `FR-INFRA-005`, `FR-HOST-001`; SDS §2.6, §2.7, §3.1; ADR-0018
   - **Work:**
-    - Publish `/vesper-cloud/bundle/sha256` alongside `/vesper-cloud/bundle/s3-uri` in `ConfigBundleConstruct`.
+    - Publish `/wychhollow/bundle/sha256` alongside `/wychhollow/bundle/s3-uri` in `ConfigBundleConstruct`.
     - Enable `instanceMetadataTags: 'enabled'` on LaunchTemplate, attach `VixygreyAgentUrl` and `VixygreyAgentSha256` instance tags, and switch constant UserData to download/verify `vixygrey-agent` with zero AWS CLI installed.
     - Migrate `host/bootstrap.sh` and `scripts/deploy-host.sh` to invoke `vixygrey-agent bundle fetch`, `host facts`, `secrets render`, and `install-manifest-binaries.sh` (removing host AWS CLI and `envsubst`).
   - **Verification:** CDK Jest assertions (constant UserData, zero `awscli`, metadata tags, bundle SHA-256) and ARM64 boot check (`! command -v aws`).
 
 - [x] **T2.5.4: Migrate Nightly Backups from `restic` to `rustic` with Tool-Neutral `backup.timer` and Independent Weekly `restic check`** (`#42`)
-  - **Files:** `host/config/rustic/vesper-cloud.toml.tmpl`, `host/sbin/backup-to-s3.sh`, `host/systemd/backup.service`, `host/systemd/backup.timer`, `host/systemd/notify-ntfy@.service`, `host/bootstrap.sh`, `specs/adr/0018-rust-tooling.md`
+  - **Files:** `host/config/rustic/wychhollow.toml.tmpl`, `host/sbin/backup-to-s3.sh`, `host/systemd/backup.service`, `host/systemd/backup.timer`, `host/systemd/notify-ntfy@.service`, `host/bootstrap.sh`, `specs/adr/0018-rust-tooling.md`
   - **Traces:** `NFR-BKP-001`; SDS §5.1, §5.2; ADR-0018
   - **Work:**
-    - Render `/etc/rustic/vesper-cloud.toml` targeting `${BUCKET_PREFIX}-ec2-backups` via OpenDAL S3 IMDSv2 (verify no static keys required; record empirical outcome in `ADR-0018`).
+    - Render `/etc/rustic/wychhollow.toml` targeting `${BUCKET_PREFIX}-ec2-backups` via OpenDAL S3 IMDSv2 (verify no static keys required; record empirical outcome in `ADR-0018`).
     - Migrate `backup-to-s3.sh` to `rustic backup` + `rustic forget --prune`, retain `restic` from apt for independent weekly `restic check --read-data-subset=5%`, and use `vixygrey-agent metric put` + `vixygrey-agent notify`.
     - Replace `restic-backup.{service,timer}` with tool-neutral `backup.{service,timer}` and migrate `notify-ntfy@.service` to `vixygrey-agent notify`.
   - **Verification:** `rustic` snapshot listed by `restic snapshots` and passes `restic check --read-data-subset=5%`.
@@ -256,7 +256,7 @@ flowchart LR
 
 ---
 
-## Phase 3.5: CDK Alignment, `rclone crypt`, `vesperine` Binary, and Native NixOS Services Cutover (`ADR-0019`, `ADR-0020`, `ADR-0021`)
+## Phase 3.5: CDK Alignment, `rclone crypt`, `wych` Binary, and Native NixOS Services Cutover (`ADR-0019`, `ADR-0020`, `ADR-0021`)
 
 - [x] **T3.5.1: Align CDK Stacks for 6-Port Public Edge, Public-Only DNS, Route 53 Health Checks, Drive/Archive Buckets, and Digest IAM (`ADR-0019`, `ADR-0021`)** (`#57`)
   - **Files:** `cdk/bin/app.ts`, `cdk/lib/props.ts`, `cdk/config.example.json`, `cdk/lib/replica-stack.ts`, `cdk/lib/health-stack.ts`, `cdk/lib/constructs/{networking,storage,compute,secrets,dns-mail,monitoring}.ts`, `cdk/test/*.test.ts`
@@ -264,9 +264,9 @@ flowchart LR
   - **Work:**
     - Reduce Security Group in `NetworkingConstruct` to 6 public rules (TCP `25, 443, 465, 587, 993`, UDP `51820`; remove TCP `22` and TCP `80`).
     - Update `serviceHostnames` to tagged `{ name, exposure: 'public' | 'vpn' }`; limit Route 53 public A records strictly to `public` (`mail`, `ntfy`, optional HTTPS `autoconfig`) and remove `git`, `rss`, `photos-api`, `atuin`, `files`, `photos`, `albums`, `links`.
-    - Update `VesperCloudReplicaStack` (`us-east-2`) with `${bucketPrefix}-drive-replica` alongside `${bucketPrefix}-ente-photos-replica`; update `StorageConstruct` with `${bucketPrefix}-drive` (day-0 `INTELLIGENT_TIERING`, CRR to `us-east-2` as `INTELLIGENT_TIERING`, delete-marker replication off, zero CORS), `${bucketPrefix}-archive` (S3 Object Lock `GOVERNANCE` 365d at creation, `DEEP_ARCHIVE`), and remove web CORS (`photos.`, `albums.`) from `${bucketPrefix}-ente-photos`.
-    - Update `ComputeConstruct` & `EC2-VesperCloud-Role`: tighten `httpPutResponseHopLimit: 1` (zero OCI containers); scope SSM reads to `/vesper-cloud/secrets` + `/vesper-cloud/secrets/*` and `/vesper-cloud/deploy/system-path`; zero access to `-drive`, `-drive-replica`, `-archive`, `-ente-photos-replica`; add read-only digest grants (`ce:GetCostAndUsage`, `ce:GetCostForecast`, `cloudwatch:GetMetricData`, `cloudwatch:DescribeAlarms`).
-    - Prefix CloudWatch alarms with `vesperine-*` and add `VesperCloudHealthStack` (`cdk/lib/health-stack.ts` in `us-east-1`) owning the 3 Route 53 public endpoint health checks (`mail.` HTTPS `/healthz/live`, `mail.:25` TCP, `ntfy.` HTTPS `/v1/health`), `us-east-1` CloudWatch alarms, and a `us-east-1` SNS topic subscribed to `alertEmail`.
+    - Update `WychHollowReplicaStack` (`us-east-2`) with `${bucketPrefix}-drive-replica` alongside `${bucketPrefix}-ente-photos-replica`; update `StorageConstruct` with `${bucketPrefix}-drive` (day-0 `INTELLIGENT_TIERING`, CRR to `us-east-2` as `INTELLIGENT_TIERING`, delete-marker replication off, zero CORS), `${bucketPrefix}-archive` (S3 Object Lock `GOVERNANCE` 365d at creation, `DEEP_ARCHIVE`), and remove web CORS (`photos.`, `albums.`) from `${bucketPrefix}-ente-photos`.
+    - Update `ComputeConstruct` & `EC2-WychHollow-Role`: tighten `httpPutResponseHopLimit: 1` (zero OCI containers); scope SSM reads to `/wychhollow/secrets` + `/wychhollow/secrets/*` and `/wychhollow/deploy/system-path`; zero access to `-drive`, `-drive-replica`, `-archive`, `-ente-photos-replica`; add read-only digest grants (`ce:GetCostAndUsage`, `ce:GetCostForecast`, `cloudwatch:GetMetricData`, `cloudwatch:DescribeAlarms`).
+    - Prefix CloudWatch alarms with `wych-*` and add `WychHollowHealthStack` (`cdk/lib/health-stack.ts` in `us-east-1`) owning the 3 Route 53 public endpoint health checks (`mail.` HTTPS `/healthz/live`, `mail.:25` TCP, `ntfy.` HTTPS `/v1/health`), `us-east-1` CloudWatch alarms, and a `us-east-1` SNS topic subscribed to `alertEmail`.
   - **Verification:** `cd cdk && npm test && npx cdk synth -c configFile=config.example.json` passes with assertions for 3 stacks (`us-west-2`, `us-east-2`, `us-east-1`), 6 SG rules, `httpPutResponseHopLimit: 1`, public-only A records, Object Lock, CRR, isolated `/secrets` SSM IAM, zero EC2 drive/archive access, digest IAM, and all 3 Route 53 health checks (`/healthz/live`, TCP `25`, `/v1/health`).
 
 - [x] **T3.5.2: Provision IAM Identity Center `DriveSync` and `ArchiveWrite` Permission Sets (and Optional `phone-drive` Fallback)** (`#58`)
@@ -275,7 +275,7 @@ flowchart LR
   - **Work:**
     - Synthesize `DriveSync` and `ArchiveWrite` (including `s3:ListBucketMultipartUploads` on `${bucketPrefix}-archive`) `sso.CfnPermissionSet` resources alongside `BedrockInvoke` when `ssoInstanceArn` is set, enforcing explicit denies on version purge/bucket mutation (`DriveSync`) and all deletes/Object Lock retention bypasses (`ArchiveWrite`), with zero replica access.
     - Export auditable inline JSON policy files under `clients/desktop/` for multi-account IAM Identity Center deployments.
-    - Add optional `createPhoneDriveIamUser` flag (`default: false`) provisioning `vesper-cloud-phone-drive` scoped strictly to `DriveSync` as the documented mobile fallback exception.
+    - Add optional `createPhoneDriveIamUser` flag (`default: false`) provisioning `wychhollow-phone-drive` scoped strictly to `DriveSync` as the documented mobile fallback exception.
   - **Verification:** CDK Jest assertions verify exact Allow/Deny statements on `DriveSync`, `ArchiveWrite`, and optional `phone-drive`, and zero access to replica buckets.
 
 - [x] **T3.5.3: Author `rclone crypt` Client Templates, Desktop `bisync` Timer, and Escrow / Archive Restore Runbooks** (`#59`)
@@ -287,13 +287,13 @@ flowchart LR
     - Author runbooks for crypt + **Atuin** + `rustic`/`restic` offline key escrow (`crypt-key-escrow.md`), initial `--resync` (`rclone-sync.md`), and Deep Archive upload & `rclone backend restore` (`archive-restore.md`).
   - **Verification:** `scripts/check-privacy.sh` and markdown link check green; real single-part AND multipart `rclone copy` test against Object Lock `archive-crypt:` succeeds (verifying S3 checksum headers).
 
-- [x] **T3.5.4: Refactor Rust Host Crate (`agent/`) to `vesperine` (`secrets`, `digest`, `motd`) and Package in Nix (`ADR-0021`)** (`#60`)
-  - **Files:** `agent/Cargo.toml`, `agent/Cargo.lock`, `agent/src/**`, `nix/pkgs/vesperine.nix`, `nix/hosts/server/digest.nix`, `.github/workflows/ci.yml`
+- [x] **T3.5.4: Refactor Rust Host Crate (`agent/`) to `wych` (`secrets`, `digest`, `motd`) and Package in Nix (`ADR-0021`)** (`#60`)
+  - **Files:** `agent/Cargo.toml`, `agent/Cargo.lock`, `agent/src/**`, `nix/pkgs/wych.nix`, `nix/hosts/server/digest.nix`, `.github/workflows/ci.yml`
   - **Traces:** `FR-OPS-001`, `FR-THEME-001`, `NFR-SEC-005`, `NFR-SEC-008`; SDS §3.3, §3.4, §5.2; ADR-0018, ADR-0020, ADR-0021
   - **Work:**
-    - Evolve `agent/` into **`vesperine`** (static `aarch64-unknown-linux-musl`, rustls-only, redacting `Debug` secret types) with three subcommands: `vesperine secrets` (SSM -> tmpfs `/run/secrets` `0400` owned by pinned UIDs), `vesperine digest` (weekly Sunday evening UTC Markdown summary to loopback ntfy `digest` topic covering backups, disk/nix-store, wildcard+Stalwart certs, CloudWatch alarms, Cost Explorer MTD/forecast highlighting AWS Marketplace/Bedrock, S3 `BucketSizeBytes`, NixOS generation/flake rev, and pending `flake.lock` PR), and `vesperine motd` (plain-ANSI Dracula-Sakura SSH login banner).
-    - Wire `vesperine` into `selfhost-secrets.service`, `vesperine-digest.timer`, and SSH interactive login (`10.8.0.1:2222`).
-  - **Verification:** `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo deny check`, `cargo audit`, and `nix build .#vesperine` pass with zero OpenSSL deps.
+    - Evolve `agent/` into **`wych`** (static `aarch64-unknown-linux-musl`, rustls-only, redacting `Debug` secret types) with three subcommands: `wych secrets` (SSM -> tmpfs `/run/secrets` `0400` owned by pinned UIDs), `wych digest` (weekly Sunday evening UTC Markdown summary to loopback ntfy `digest` topic covering backups, disk/nix-store, wildcard+Stalwart certs, CloudWatch alarms, Cost Explorer MTD/forecast highlighting AWS Marketplace/Bedrock, S3 `BucketSizeBytes`, NixOS generation/flake rev, and pending `flake.lock` PR), and `wych motd` (plain-ANSI Dracula-Sakura SSH login banner).
+    - Wire `wych` into `selfhost-secrets.service`, `wych-digest.timer`, and SSH interactive login (`10.8.0.1:2222`).
+  - **Verification:** `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo deny check`, `cargo audit`, and `nix build .#wych` pass with zero OpenSSL deps.
 
 - [x] **T3.5.5: Implement Native NixOS Core Plane (`blocky`, `caddy` Wildcard DNS-01, `soft-serve` + Hooks, `ntfy` + `agents`, `stalwart` 1.x + VTODO, `backup.nix`) and Retire Legacy `host/` (`ADR-0020`, `ADR-0021`)** (`#61`)
   - **Files:** `nix/hosts/server/services/{blocky,caddy,soft-serve,ntfy,stalwart}.nix`, `nix/hosts/server/backup.nix`, `nix/pkgs/stalwart.nix`, `scripts/seed-secrets.sh`, `scripts/gen-wireguard.sh`, removal of legacy `host/` Ubuntu files & `.github/workflows/ci.yml` Quadlet steps
@@ -301,11 +301,11 @@ flowchart LR
   - **Work:**
     - `blocky.nix`: split-horizon DNS from `nix/lib/hostnames.nix` (`public` + `vpn` -> `10.8.0.1`).
     - `caddy.nix`: `:443/tcp` only (`httpPort = null`), wildcard `*.<domain>` via Route 53 DNS-01, public `mail.` (allowlisting `/.well-known/*`, `/jmap*`, `/dav/*`, `/auth/*`, and `/healthz/live`) + `ntfy.` routes, VPN-only `git.`, `rss.` (`127.0.0.1:8081`), `photos-api.` (`127.0.0.1:8082`), `atuin.` (`127.0.0.1:8888`), Dracula-Sakura static HTML error pages (`403`/`404`/`502`/maintenance) generated from `palette.json`, CI `caddy validate`.
-    - `soft-serve.nix`: VPN-only SSH on `10.8.0.1:22`, HTTPS Git on `127.0.0.1:23232`, `git.enabled = false`, `anon_access = "no-access"`, per-device users, flake-managed `pre-receive` hook (rejecting non-FF and ref deletion on secrets/vault/`chezmoi`, tested in CI on a throwaway repo), optional allowlisted `post-receive` mirror, 🌙 welcome README.
+    - `soft-serve.nix`: VPN-only SSH on `10.8.0.1:22`, HTTPS Git on `127.0.0.1:23232`, `git.enabled = false`, `anon_access = "no-access"`, per-device users, flake-managed `pre-receive` hook (rejecting non-FF and ref deletion on secrets/vault/`chezmoi`, tested in CI on a throwaway repo), optional allowlisted `post-receive` mirror, 🍄 welcome README.
     - `ntfy.nix`: non-secret `settings` only (`deny-all`, `127.0.0.1:2586`); deliver `NTFY_AUTH_USERS`, `NTFY_AUTH_ACCESS` (`*:up*:write-only`, `server` on `alerts`/`digest`, `desktop` write-only on `agents`/`alerts`), and `NTFY_AUTH_TOKENS` via `environmentFile = "/run/secrets/ntfy.env"` (plaintext SSM `SecureString`s, zero secrets in `/nix/store`).
     - `stalwart.nix`: pinned 1.x overlay in `nix/pkgs/`, Route 53 DNS-01, S3 `mail-blobs`, SES `:587`, Auto-ban, online RocksDB backup, internal `ente@` relay only, default CalDAV VTODO task list (verify VTODO and record in `ADR-0021` `## Outcome`).
     - `backup.nix`: nightly `rustic` (`sqlite3 .backup` for `soft-serve`/`ntfy`, `pg_dumpall`, Stalwart checkpoint, `/srv/soft-serve` repos) + weekly `restic check`, `systemd-inhibit`, loopback ntfy alerts.
-    - Update `scripts/seed-secrets.sh` and `scripts/gen-wireguard.sh` for the `ADR-0021` SSM schema and `vesperine` peer comments, and remove superseded Ubuntu `host/` scripts/Quadlets once replaced.
+    - Update `scripts/seed-secrets.sh` and `scripts/gen-wireguard.sh` for the `ADR-0021` SSM schema and `wych` peer comments, and remove superseded Ubuntu `host/` scripts/Quadlets once replaced.
   - **Verification:** `nix flake check`, CI `soft-serve` `pre-receive` hook test, CI `caddy validate`, `systemd-analyze security <= 4.0`, and Phase 1-2 acceptance checks pass.
 
 - [x] **T3.5.6: Implement Native NixOS Shared PostgreSQL (`postgresql_16`), Miniflux (`rss.`), and Atuin (`atuin.`) (`ADR-0020`, `ADR-0021`)** (`#62`)
@@ -338,18 +338,18 @@ flowchart LR
   - **Files:** `nix/hosts/server/monitoring.nix`
   - **Traces:** `FR-OPS-001`, `NFR-RES-001`, `NFR-OPS-001`, `NFR-OPS-002`, `NFR-SEC-007`; SDS §5.2; ADR-0020, ADR-0021
   - **Work:**
-    - Define declarative systemd units/timers for `disk-check` (> 75% `/` or `/srv`, alerting loopback ntfy with 🦇 tag and publishing `VesperCloud/DiskUsagePercent`), `cert-check` (< 14 days on wildcard `*.<domain>` and Stalwart `:993`), and `notify-ntfy@.service` reading `/run/secrets/ntfy-server-token`.
+    - Define declarative systemd units/timers for `disk-check` (> 75% `/` or `/srv`, alerting loopback ntfy with 🦇 tag and publishing `WychHollow/DiskUsagePercent`), `cert-check` (< 14 days on wildcard `*.<domain>` and Stalwart `:993`), and `notify-ntfy@.service` reading `/run/secrets/ntfy-server-token`.
   - **Verification:** `nix flake check` passes and manual trigger delivers an alert to loopback ntfy `/alerts`.
 
 - [ ] **T5.2: Author Desktop and Mobile Client Reference Configurations (Protocol-Only per ADR-0011)** (`#20`)
   - **Files:** `clients/desktop/README.md`, `clients/desktop/ssh-git-config.example`, `clients/desktop/aws-sso-bedrock.ini.example`, `clients/desktop/bedrock-permission-set.json`, `clients/desktop/wg-split.conf.example`, `clients/desktop/wg-full.conf.example`, `clients/desktop/ntfy-agents.md`, `clients/mobile/README.md`, `clients/mobile/termux-secrets-sync.md`
   - **Traces:** `FR-INFRA-006`, `FR-NET-001`, `FR-SVC-001`, `FR-SVC-002`, `FR-SVC-005`, `FR-SVC-006`, `FR-SVC-008`, `FR-SVC-009`, `FR-CLIENT-001`; ADR-0001, ADR-0004, ADR-0011, ADR-0013, ADR-0019, ADR-0021
   - **Work:**
-    - Document desktop protocols and endpoints only (`ADR-0011`): WireGuard split/full (`vesperine`), JMAP/IMAP/SMTP, CalDAV (events + **VTODO tasks**), CardDAV, `soft-serve` VPN SSH (`10.8.0.1:22`, per-device user) for secrets/Obsidian vault/`chezmoi`, Miniflux native API, Atuin sync, `ntfy` `agents` topic harness convention (titles, priorities, 🌙/❓/🦇 tags, write-only desktop token), direct S3 `rclone crypt`, and Bedrock SSO.
+    - Document desktop protocols and endpoints only (`ADR-0011`): WireGuard split/full (`wych`), JMAP/IMAP/SMTP, CalDAV (events + **VTODO tasks**), CardDAV, `soft-serve` VPN SSH (`10.8.0.1:22`, per-device user) for secrets/Obsidian vault/`chezmoi`, Miniflux native API, Atuin sync, `ntfy` `agents` topic harness convention (titles, priorities, 🍄/❓/🦇 tags, write-only desktop token), direct S3 `rclone crypt`, and Bedrock SSO.
     - Document mobile setup checklist: WireGuard full tunnel, ntfy UnifiedPush + `alerts`/`digest`/`agents` subscriptions, Ente Photos (`photos-api.`), Obsidian mobile HTTPS Git (`https://git.<domain>` token auth), Miniflux Fever/Google Reader API, CalDAV tasks, and Termux (`secrets` CLI over VPN + on-demand `rclone crypt` drive).
   - **Verification:** Review against `ADR-0011` and `scripts/check-privacy.sh`.
 
-- [ ] **T5.3: Author Complete Operational Runbooks (`vesperine`, NixOS, S3, Git Migration, DR)** (`#21`)
+- [ ] **T5.3: Author Complete Operational Runbooks (`wych`, NixOS, S3, Git Migration, DR)** (`#21`)
   - **Files:** `docs/runbooks/{deploy,rollback,kernel-reboot,replace-instance,cache-gc,git-migration,ses-production,restore,lost-device,upgrade-major,rotate-secrets}.md`
   - **Traces:** `FR-INFRA-004`, `FR-HOST-002`, `FR-HOST-003`, `NFR-BKP-002`, `NFR-SEC-001`, `NFR-SEC-005`, `NFR-SEC-006`, `NFR-OPS-001`, `NFR-OPS-003`; SDS §2.10, §3.1, §4.11, §5.1; ADR-0018, ADR-0019, ADR-0020, ADR-0021
   - **Work:**
@@ -370,13 +370,13 @@ flowchart LR
   - **Files:** `scripts/verify.sh`
   - **Traces:** `FR-INFRA-003`, `FR-INFRA-004`, `FR-HOST-001`, `FR-NET-002..004`, `FR-SVC-001..009`, `FR-OPS-001..002`, `FR-THEME-001`, `NFR-SEC-007..008`, `NFR-BKP-001`, `NFR-OPS-004`; SDS §5.3; ADR-0018..0021
   - **Work:**
-    - Automate public DNS (`1.1.1.1`: `mail.`/`ntfy.` -> EIP, `NXDOMAIN` for `git.`/`rss.`/`photos-api.`/`atuin.`) & split-horizon DNS (`10.8.0.1`: all hostnames -> `10.8.0.1`), external `nmap` 6-port verification (asserting TCP `22` and `80` are filtered), off-VPN (`404` Dracula-Sakura error page, incl. spoofed `X-Forwarded-For`) vs on-VPN (`200`) checks, `systemd-analyze security <= 4.0`, `/run/secrets` tmpfs `0400`, wildcard & Stalwart TLS expiry (> 14 d), Chrony sync (`169.254.169.123`), `rustic`/`restic` cross-check, Route 53 health checks, `vesperine-*` alarms, and `vesperine motd` / `vesperine digest` checks.
+    - Automate public DNS (`1.1.1.1`: `mail.`/`ntfy.` -> EIP, `NXDOMAIN` for `git.`/`rss.`/`photos-api.`/`atuin.`) & split-horizon DNS (`10.8.0.1`: all hostnames -> `10.8.0.1`), external `nmap` 6-port verification (asserting TCP `22` and `80` are filtered), off-VPN (`404` Dracula-Sakura error page, incl. spoofed `X-Forwarded-For`) vs on-VPN (`200`) checks, `systemd-analyze security <= 4.0`, `/run/secrets` tmpfs `0400`, wildcard & Stalwart TLS expiry (> 14 d), Chrony sync (`169.254.169.123`), `rustic`/`restic` cross-check, Route 53 health checks, `wych-*` alarms, and `wych motd` / `wych digest` checks.
   - **Verification:** `shellcheck scripts/verify.sh` and live execution green.
 
-- [ ] **T5.5: Staging Validation & Initial Production Deploy (`vesperine`)** (`#23`)
+- [ ] **T5.5: Staging Validation & Initial Production Deploy (`wych`)** (`#23`)
   - **Traces:** `FR-INFRA-006`, `FR-HOST-002`; OVERVIEW §1.4
   - **Work:**
-    - Run custom AMI build, `cdk deploy --all` (`VesperCloudStack`, `VesperCloudReplicaStack`, `VesperCloudHealthStack`), `Selfhost-Switch`, and `scripts/verify.sh` against staging (`cdk/config.staging.json`), then deploy production `vesperine` and verify all 9 native services, Route 53 health checks (`/healthz/live`, TCP `25`, `/v1/health`), and CloudWatch alarms green.
+    - Run custom AMI build, `cdk deploy --all` (`WychHollowStack`, `WychHollowReplicaStack`, `WychHollowHealthStack`), `Selfhost-Switch`, and `scripts/verify.sh` against staging (`cdk/config.staging.json`), then deploy production `wych` and verify all 9 native services, Route 53 health checks (`/healthz/live`, TCP `25`, `/v1/health`), and CloudWatch alarms green.
   - **Verification:** `scripts/verify.sh` exits `0` with all checks green.
 
 - [ ] **T5.6: Mandatory Go-Live Bare-Metal Restore, `rclone bisync`, Deep Archive Restore, and Vault/`chezmoi` Migration Drills** (`#24`)
@@ -392,7 +392,7 @@ flowchart LR
   - **Files:** `specs/adr/0021-services-vpn-only-and-theme.md`
   - **Traces:** `NFR-RES-001`, `FR-STORAGE-002`, `FR-SVC-001`, `FR-SVC-002`; SDS §4.1; ADR-0021
   - **Work:**
-    - Measure peak RAM, swap, and per-service RSS across all 9 native services on `vesperine` over a continuous 7-day window.
+    - Measure peak RAM, swap, and per-service RSS across all 9 native services on `wych` over a continuous 7-day window.
     - If peak usage leaves at least `40%` headroom on `2 GB`, document the option to downsize to `t4g.small`; otherwise keep `t4g.medium`.
     - Confirm all `ADR-0021` `## Outcome` verification items are recorded (7-day sizing, Stalwart VTODO, TCP 80 omission, Ente desktop CORS, Obsidian mobile HTTPS Git). *(Note: `ADR-0018` C4 `youki` soak `#44` is N/A because zero OCI containers are deployed.)*
   - **Verification:** Dated empirical results recorded in `specs/adr/0021-services-vpn-only-and-theme.md` `## Outcome`.

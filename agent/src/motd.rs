@@ -100,7 +100,7 @@ fn probe_systemd_unit(unit: &str) -> UnitState {
 pub fn format_motd_ansi(s: &MotdSnapshot) -> String {
     let mut out = String::new();
     out.push_str(&format!(
-        "\n{ANSI_BOLD}{ANSI_ROSE}🌙 vesperine{ANSI_RESET} {ANSI_MUTED}({} · rev {}){ANSI_RESET}\n",
+        "\n{ANSI_BOLD}{ANSI_ROSE}🍄 wych{ANSI_RESET} {ANSI_MUTED}({} · rev {}){ANSI_RESET}\n",
         s.system.generation, s.system.flake_rev
     ));
 
@@ -193,7 +193,7 @@ mod tests {
         };
 
         let rendered = format_motd_ansi(&snap);
-        assert!(rendered.contains("🌙 vesperine"));
+        assert!(rendered.contains("🍄 wych"));
         assert!(rendered.contains("system-7-link"));
         assert!(rendered.contains(&format!("{ANSI_ROSE}● caddy")));
         assert!(rendered.contains(&format!("{ANSI_RED}✕ stalwart")));

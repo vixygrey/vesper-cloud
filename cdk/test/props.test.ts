@@ -29,7 +29,7 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.dmarcPolicy).toBe('none');
     expect(cfg.enableMailDnsRecords).toBe(true);
     expect(cfg.amiId).toBe('ami-0123456789abcdef0');
-    expect(cfg.githubRepo).toBe('vixygrey/vesper-cloud');
+    expect(cfg.githubRepo).toBe('vixygrey/wychhollow');
     expect(cfg.existingGithubOidcProviderArn).toBeUndefined();
     expect(cfg.createEnteS3IamUser).toBe(false);
     expect(cfg.createStalwartIamUsers).toBe(false);
@@ -37,7 +37,7 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.ssoInstanceArn).toBeUndefined();
   });
   test('supports alternate staging config path via configFile argument', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vesper-cdk-test-'));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wychhollow-cdk-test-'));
     try {
       const staging = {
         ...loadExampleRaw(),
@@ -78,12 +78,12 @@ describe('SelfhostConfig loading and validation', () => {
     expect(cfg.createStalwartIamUsers).toBe(false);
     expect(cfg.createPhoneDriveIamUser).toBe(false);
     expect(cfg.dmarcPolicy).toBe('none');
-    expect(cfg.githubRepo).toBe('vixygrey/vesper-cloud');
+    expect(cfg.githubRepo).toBe('vixygrey/wychhollow');
   });
   test('rejects missing or malformed config files', () => {
     expect(() => loadConfig('nonexistent-config.json')).toThrow(ConfigValidationError);
 
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vesper-cdk-badjson-'));
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wychhollow-cdk-badjson-'));
     try {
       const badPath = path.join(tmpDir, 'bad.json');
       fs.writeFileSync(badPath, '{ not valid json');
@@ -193,7 +193,7 @@ describe('SelfhostConfig loading and validation', () => {
           {
             name: 'server-collision',
             address: '10.8.0.1/32',
-            publicKeySsmPath: '/vesper-cloud/secrets/wireguard/peer_x',
+            publicKeySsmPath: '/wychhollow/secrets/wireguard/peer_x',
           },
         ],
       }),
@@ -210,7 +210,7 @@ describe('SelfhostConfig loading and validation', () => {
           },
         ],
       }),
-    ).toThrow(/must start with "\/vesper-cloud\/secrets\/wireguard\/"/);
+    ).toThrow(/must start with "\/wychhollow\/secrets\/wireguard\/"/);
 
     expect(() =>
       validateConfig({
@@ -219,12 +219,12 @@ describe('SelfhostConfig loading and validation', () => {
           {
             name: 'phone',
             address: '10.8.0.2/32',
-            publicKeySsmPath: '/vesper-cloud/secrets/wireguard/peer_phone',
+            publicKeySsmPath: '/wychhollow/secrets/wireguard/peer_phone',
           },
           {
             name: 'desktop',
             address: '10.8.0.2/32',
-            publicKeySsmPath: '/vesper-cloud/secrets/wireguard/peer_desktop',
+            publicKeySsmPath: '/wychhollow/secrets/wireguard/peer_desktop',
           },
         ],
       }),

@@ -5,10 +5,10 @@
   ...
 }:
 let
-  inherit (config.vesperine.site) bucketPrefix awsRegion;
+  inherit (config.wych.site) bucketPrefix awsRegion;
   backupBucket = "${bucketPrefix}-ec2-backups";
 
-  rusticProfile = pkgs.writeText "vesper-cloud-rustic.toml" ''
+  rusticProfile = pkgs.writeText "wychhollow-rustic.toml" ''
     [repository]
     repository = "opendal:s3"
     password-file = "/run/secrets/restic-password"
@@ -41,7 +41,7 @@ let
   '';
 
   notifyUnitScript = pkgs.writeShellApplication {
-    name = "vesperine-notify-failure";
+    name = "wych-notify-failure";
     runtimeInputs = [
       pkgs.curl
       pkgs.coreutils
@@ -58,16 +58,16 @@ let
         AUTH_ARGS=(-H "Authorization: Bearer ''${TOKEN}")
       fi
       curl -fsS --max-time 10 "''${AUTH_ARGS[@]}" \
-        -H "Title: vesperine: unit failed (''${UNIT_NAME})" \
+        -H "Title: wych: unit failed (''${UNIT_NAME})" \
         -H "Priority: high" \
         -H "Tags: bat" \
-        -d "systemd unit ''${UNIT_NAME} failed on vesperine. Inspect: journalctl -u ''${UNIT_NAME} -n 80" \
+        -d "systemd unit ''${UNIT_NAME} failed on wych. Inspect: journalctl -u ''${UNIT_NAME} -n 80" \
         "http://127.0.0.1:2586/alerts" >/dev/null 2>&1 || true
     '';
   };
 
   backupScript = pkgs.writeShellApplication {
-    name = "vesperine-nightly-backup";
+    name = "wych-nightly-backup";
     runtimeInputs = [
       pkgs.rustic
       pkgs.sqlite
@@ -86,7 +86,7 @@ let
       BACKUP_STATUS="failed"
       BACKUP_DETAIL="unexpected error"
       DUMP_DIR="/srv/_dumps"
-      STATE_DIR="/var/lib/vesperine"
+      STATE_DIR="/var/lib/wych"
       mkdir -p "''${DUMP_DIR}" "''${STATE_DIR}"
 
       notify_ntfy() {
@@ -113,13 +113,13 @@ let
             '{last_snapshot_utc:$ts, snapshot_size_human:$sz, status:$st}' \
             > "''${STATE_DIR}/backup-status.json.tmp"
           mv "''${STATE_DIR}/backup-status.json.tmp" "''${STATE_DIR}/backup-status.json"
-          notify_ntfy "vesperine: Nightly backup succeeded" "Snapshot completed (''${BACKUP_DETAIL})." "low" "crescent_moon"
+          notify_ntfy "wych: Nightly backup succeeded" "Snapshot completed (''${BACKUP_DETAIL})." "low" "mushroom"
         else
           jq -n --arg ts "''${now_utc}" --arg sz "''${BACKUP_DETAIL}" --arg st "FAILED" \
             '{last_snapshot_utc:$ts, snapshot_size_human:$sz, status:$st}' \
             > "''${STATE_DIR}/backup-status.json.tmp"
           mv "''${STATE_DIR}/backup-status.json.tmp" "''${STATE_DIR}/backup-status.json"
-          notify_ntfy "vesperine: Nightly backup failed (exit ''${rc})" "''${BACKUP_DETAIL}" "high" "bat"
+          notify_ntfy "wych: Nightly backup failed (exit ''${rc})" "''${BACKUP_DETAIL}" "high" "bat"
         fi
       }
       trap on_exit EXIT
@@ -142,15 +142,15 @@ let
 
       # 3. Run rustic backup + forget --prune (NEVER auto-init repository; init is a one-time runbook step)
       BACKUP_DETAIL="running rustic backup"
-      rustic -P /etc/rustic/vesper-cloud.toml backup
+      rustic -P /etc/rustic/wychhollow.toml backup
       BACKUP_DETAIL="running rustic forget --prune"
-      rustic -P /etc/rustic/vesper-cloud.toml forget --prune
+      rustic -P /etc/rustic/wychhollow.toml forget --prune
 
       # 4. Emit CloudWatch BackupSuccess=1 heartbeat metric (NFR-BKP-001)
       BACKUP_DETAIL="publishing CloudWatch BackupSuccess heartbeat"
       aws cloudwatch put-metric-data \
         --region "${awsRegion}" \
-        --namespace "VesperCloud" \
+        --namespace "WychHollow" \
         --metric-name "BackupSuccess" \
         --value 1 \
         --unit Count
@@ -162,7 +162,7 @@ let
   };
 
   verifyScript = pkgs.writeShellApplication {
-    name = "vesperine-weekly-restic-verify";
+    name = "wych-weekly-restic-verify";
     runtimeInputs = [
       pkgs.restic
       pkgs.curl
@@ -174,7 +174,7 @@ let
 
       export RESTIC_REPOSITORY="s3:s3.${awsRegion}.amazonaws.com/${backupBucket}"
       export RESTIC_PASSWORD_FILE="/run/secrets/restic-password"
-      STATE_DIR="/var/lib/vesperine"
+      STATE_DIR="/var/lib/wych"
       mkdir -p "''${STATE_DIR}"
 
       VERIFY_OK=0
@@ -201,7 +201,7 @@ let
 
   verifyHardening = hardening {
     memoryMax = "256M";
-    readWritePaths = [ "/var/lib/vesperine" ];
+    readWritePaths = [ "/var/lib/wych" ];
     notifyOnFailure = true;
   };
 in
@@ -211,7 +211,7 @@ in
       pkgs.rustic
       pkgs.restic
     ];
-    etc."rustic/vesper-cloud.toml".source = rusticProfile;
+    etc."rustic/wychhollow.toml".source = rusticProfile;
   };
 
   systemd = {
@@ -225,7 +225,7 @@ in
         description = "Send high-priority failure alert to loopback ntfy for %i";
         serviceConfig = {
           Type = "oneshot";
-          ExecStart = "${notifyUnitScript}/bin/vesperine-notify-failure %i";
+          ExecStart = "${notifyUnitScript}/bin/wych-notify-failure %i";
         };
       };
 
@@ -240,7 +240,7 @@ in
         unitConfig.OnFailure = [ "notify-ntfy@%n.service" ];
         serviceConfig = {
           Type = "oneshot";
-          ExecStart = "${pkgs.systemd}/bin/systemd-inhibit --what=shutdown --who=vesper-backup --why='Nightly S3 backup in progress' ${backupScript}/bin/vesperine-nightly-backup";
+          ExecStart = "${pkgs.systemd}/bin/systemd-inhibit --what=shutdown --who=wychhollow-backup --why='Nightly S3 backup in progress' ${backupScript}/bin/wych-nightly-backup";
           MemoryMax = "384M";
           Nice = 10;
           IOSchedulingClass = "idle";
@@ -258,7 +258,7 @@ in
         inherit (verifyHardening) unitConfig;
         serviceConfig = verifyHardening.serviceConfig // {
           Type = "oneshot";
-          ExecStart = "${verifyScript}/bin/vesperine-weekly-restic-verify";
+          ExecStart = "${verifyScript}/bin/wych-weekly-restic-verify";
         };
       };
     };
