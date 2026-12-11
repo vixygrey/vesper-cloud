@@ -84,6 +84,7 @@ in
       "mail.${domain}" = {
         useACMEHost = domain;
         logFormat = null;
+        logFormat = null;
         extraConfig = ''
           redir /.well-known/caldav /dav/cal/ 301
           redir /.well-known/carddav /dav/card/ 301
@@ -118,6 +119,7 @@ in
       # Public ntfy push relay (UnifiedPush + authenticated agents/alerts/digest topics).
       "ntfy.${domain}" = {
         useACMEHost = domain;
+        logFormat = null;
         extraConfig = ''
           reverse_proxy 127.0.0.1:${toString ports.loopback.ntfy} {
             flush_interval -1
@@ -130,6 +132,7 @@ in
       # Public HTTPS mail autoconfig (optional, read-only).
       "autoconfig.${domain}" = {
         useACMEHost = domain;
+        logFormat = null;
         extraConfig = ''
           reverse_proxy 127.0.0.1:${toString ports.loopback.stalwartHttp} {
             header_up X-Forwarded-For {remote_host}
@@ -141,6 +144,7 @@ in
       # VPN-only soft-serve HTTPS Git (Obsidian mobile Git / HTTPS clients).
       "git.${domain}" = {
         useACMEHost = domain;
+        logFormat = null;
         extraConfig = ''
           ${vpnGateSnippet}
           reverse_proxy 127.0.0.1:${toString ports.loopback.softServeHttp} {
@@ -153,6 +157,7 @@ in
       # VPN-only Miniflux RSS reader (127.0.0.1:8081).
       "rss.${domain}" = {
         useACMEHost = domain;
+        logFormat = null;
         extraConfig = ''
           ${vpnGateSnippet}
           reverse_proxy 127.0.0.1:${toString ports.loopback.miniflux} {
@@ -165,6 +170,7 @@ in
       # VPN-only Ente API (museum, 127.0.0.1:8082; unbuffered streaming uploads).
       "photos-api.${domain}" = {
         useACMEHost = domain;
+        logFormat = null;
         extraConfig = ''
           ${vpnGateSnippet}
           reverse_proxy 127.0.0.1:${toString ports.loopback.enteMuseum} {
@@ -178,6 +184,7 @@ in
       # VPN-only Atuin encrypted shell history sync (127.0.0.1:8888).
       "atuin.${domain}" = {
         useACMEHost = domain;
+        logFormat = null;
         extraConfig = ''
           ${vpnGateSnippet}
           reverse_proxy 127.0.0.1:${toString ports.loopback.atuin} {
