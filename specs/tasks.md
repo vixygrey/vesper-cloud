@@ -207,7 +207,7 @@ flowchart LR
     - Add Cargo CI job (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo deny check`, `cargo audit`) and tagged reproducible ARM64 release workflow.
   - **Verification:** Cargo unit tests (strict template errors + secret redaction) and all CI jobs green.
 
-- [ ] **T2.5.3: Migrate CDK UserData, `ConfigBundleConstruct`, `host/bootstrap.sh`, and `scripts/deploy-host.sh` to `vixygrey-agent`** (`#41`)
+- [x] **T2.5.3: Migrate CDK UserData, `ConfigBundleConstruct`, `host/bootstrap.sh`, and `scripts/deploy-host.sh` to `vixygrey-agent`** (`#41`)
   - **Files:** `cdk/lib/props.ts`, `cdk/config.example.json`, `cdk/lib/constructs/config-bundle.ts`, `cdk/lib/constructs/compute.ts`, `cdk/test/compute.test.ts`, `cdk/test/secrets-bundle-dns.test.ts`, `host/bootstrap.sh`, `scripts/deploy-host.sh`
   - **Traces:** `FR-INFRA-005`, `FR-HOST-001`; SDS §2.6, §2.7, §3.1; ADR-0018
   - **Work:**
