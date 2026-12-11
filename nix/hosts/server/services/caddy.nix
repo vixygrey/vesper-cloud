@@ -44,7 +44,6 @@ in
     defaults = {
       email = alertEmail;
       dnsProvider = "route53";
-      dnsPropagationCheck = true;
       extraLegoFlags = [ "--dns.resolvers=1.1.1.1:53" ];
     };
     certs."${domain}" = {
