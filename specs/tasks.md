@@ -121,7 +121,7 @@ flowchart LR
 
 ### 1.2 Key Generation, Secret Seeding, and Host Bootstrap Core
 
-- [ ] **T1.7: Implement WireGuard Key Generator, Secret Seeding (with SES SigV4), and Host Deploy Scripts** (`#10`)
+- [x] **T1.7: Implement WireGuard Key Generator, Secret Seeding (with SES SigV4), and Host Deploy Scripts** (`#10`)
   - **Files:** `scripts/gen-wireguard.sh`, `scripts/seed-secrets.sh`, `scripts/deploy-host.sh`
   - **Traces:** `FR-INFRA-005`, `FR-NET-001`, `NFR-SEC-001`; SDS §2.5, §5.3; ADR-0001
   - **Work:**
