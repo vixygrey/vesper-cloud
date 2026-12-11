@@ -287,7 +287,7 @@ flowchart LR
     - Author runbooks for crypt + **Atuin** + `rustic`/`restic` offline key escrow (`crypt-key-escrow.md`), initial `--resync` (`rclone-sync.md`), and Deep Archive upload & `rclone backend restore` (`archive-restore.md`).
   - **Verification:** `scripts/check-privacy.sh` and markdown link check green; real single-part AND multipart `rclone copy` test against Object Lock `archive-crypt:` succeeds (verifying S3 checksum headers).
 
-- [ ] **T3.5.4: Refactor Rust Host Crate (`agent/`) to `yozakura` (`secrets`, `digest`, `motd`) and Package in Nix (`ADR-0021`)** (`#60`)
+- [x] **T3.5.4: Refactor Rust Host Crate (`agent/`) to `yozakura` (`secrets`, `digest`, `motd`) and Package in Nix (`ADR-0021`)** (`#60`)
   - **Files:** `agent/Cargo.toml`, `agent/Cargo.lock`, `agent/src/**`, `nix/pkgs/yozakura.nix`, `nix/hosts/server/digest.nix`, `.github/workflows/ci.yml`
   - **Traces:** `FR-OPS-001`, `FR-THEME-001`, `NFR-SEC-005`, `NFR-SEC-008`; SDS §3.3, §3.4, §5.2; ADR-0018, ADR-0020, ADR-0021
   - **Work:**
