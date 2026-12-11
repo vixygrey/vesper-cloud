@@ -1,6 +1,6 @@
 # ADR-0019: Replace SFTPGo and Syncthing with client-side encrypted rclone direct to S3, and add an archive bucket
 
-- **Status:** Accepted
+- **Status:** Accepted *(amended by [ADR-0021](0021-services-vpn-only-and-theme.md): adds the client-side Atuin encryption key to the offline escrow runbook alongside `rclone crypt` and `rustic`/`restic` keys)*
 - **Date:** 2026-12-11
 - **Decision ID:** -
 - **Related:** ADR-0004, ADR-0012, ADR-0013, ADR-0015, ADR-0018; `FR-STORAGE-003`, `FR-STORAGE-004`, `FR-STORAGE-005`, `FR-CLIENT-001`, `NFR-RES-001`, `NFR-SEC-006`; SDS §2.4, §2.10, §4, §5; OVERVIEW §4.4, §4.5, §6, §9, §13, §15, §16

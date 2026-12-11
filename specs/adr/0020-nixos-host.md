@@ -1,6 +1,6 @@
 # ADR-0020: NixOS host configured by a flake; AWS CDK for AWS resources; pull-based deploys from a CI-built binary cache
 
-- **Status:** Accepted
+- **Status:** Accepted *(amended by [ADR-0021](0021-services-vpn-only-and-theme.md): resolves all pending service choices to 100% native NixOS modules (`soft-serve`, `Miniflux`, `Atuin`, API-only `Ente`; zero OCI containers), removes public TCP `22`/`80`, names host & Rust host binary `yozakura`, and adds Dracula-Sakura theme input)*
 - **Date:** 2026-12-11
 - **Decision ID:** -
 - **Related:** ADR-0002, ADR-0003, ADR-0004, ADR-0007, ADR-0008, ADR-0009, ADR-0012, ADR-0016, ADR-0017, ADR-0018 *(amended)*, ADR-0019 *(unchanged)*; `FR-HOST-001`, `FR-HOST-002`, `FR-HOST-003`, `NFR-SEC-003`, `NFR-SEC-007`, `NFR-SEC-008`, `NFR-BKP-001`, `NFR-OPS-001`; SDS §2.6-2.7, §2.12, §3, §4, §5; OVERVIEW P3, §3, §4.3, §6, §10-§11, §16, §17; `AGENTS.md`

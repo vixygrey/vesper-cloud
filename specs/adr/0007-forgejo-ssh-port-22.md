@@ -1,6 +1,6 @@
 # ADR-0007: Forgejo Git SSH on public port 22; host SSH on the VPN address only
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-0021](0021-services-vpn-only-and-theme.md) (`soft-serve` runs VPN-only on `10.8.0.1:22`; host `sshd` moves to `10.8.0.1:2222`; public TCP `22` is removed from Security Group and `nftables`)
 - **Date:** 2026-12-10
 - **Decision ID:** D7
 - **Related:** OVERVIEW §4.2, §5.2, §6

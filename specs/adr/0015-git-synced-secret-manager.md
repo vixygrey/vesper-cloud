@@ -1,6 +1,6 @@
 # ADR-0015: A Git-synced secret manager replaces Vaultwarden
 
-- **Status:** Accepted
+- **Status:** Accepted *(amended by [ADR-0021](0021-services-vpn-only-and-theme.md): `soft-serve` replaces Forgejo as the VPN-only Git remote with flake-managed `pre-receive` branch protection)*
 - **Date:** 2026-12-10
 - **Decision ID:** —
 - **Related:** OVERVIEW §6.2, §8.2
