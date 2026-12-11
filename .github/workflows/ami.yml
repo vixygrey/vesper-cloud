@@ -1,0 +1,171 @@
+name: Build & Register Custom NixOS ARM64 AMI
+
+on:
+  workflow_dispatch:
+    inputs:
+      ami_name_suffix:
+        description: "Optional suffix appended to the AMI name (alphanumeric and hyphens only)"
+        required: false
+        default: ""
+        type: string
+      dry_run:
+        description: "Build the ARM64 VHD image without uploading or registering in AWS"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: ami-build
+  cancel-in-progress: false
+
+jobs:
+  build-and-register-ami:
+    name: Build NixOS ARM64 AMI & Register in EC2
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+
+      - name: Validate optional AMI suffix
+        env:
+          SUFFIX: ${{ inputs.ami_name_suffix }}
+        run: |
+          set -euo pipefail
+          if [[ -n "${SUFFIX}" ]] && ! [[ "${SUFFIX}" =~ ^[a-zA-Z0-9-]+$ ]]; then
+            echo "ERROR: ami_name_suffix must match ^[a-zA-Z0-9-]+$" >&2
+            exit 1
+          fi
+
+      - name: Build flake ARM64 amazon-image
+        id: build
+        run: |
+          set -euo pipefail
+          OUT_DIR="$(nix build .#nixosConfigurations.server.config.system.build.amazonImage --no-link --print-out-paths)"
+          IMAGE_FILE="$(find "${OUT_DIR}" -maxdepth 2 -type f \( -name '*.vhd' -o -name '*.raw' \) | head -n 1)"
+          if [[ -z "${IMAGE_FILE}" || ! -f "${IMAGE_FILE}" ]]; then
+            echo "ERROR: No .vhd or .raw disk image found in ${OUT_DIR}" >&2
+            ls -la "${OUT_DIR}" >&2
+            exit 1
+          fi
+          EXT="${IMAGE_FILE##*.}"
+          SHORT_SHA="$(git rev-parse --short=12 HEAD)"
+          DATE_UTC="$(date -u +%Y%m%dT%H%M%SZ)"
+          SUFFIX="${{ inputs.ami_name_suffix }}"
+          AMI_NAME="yozakura-nixos-arm64-${DATE_UTC}-${SHORT_SHA}${SUFFIX:+-${SUFFIX}}"
+          echo "image_file=${IMAGE_FILE}" >> "${GITHUB_OUTPUT}"
+          echo "image_format=${EXT}" >> "${GITHUB_OUTPUT}"
+          echo "ami_name=${AMI_NAME}" >> "${GITHUB_OUTPUT}"
+          ls -lh "${IMAGE_FILE}"
+
+      - name: Configure AWS credentials via GitHub OIDC (AMI build role)
+        if: ${{ !inputs.dry_run }}
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dba9c6871a971c61efce8c08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_AMI_BUILD_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION || 'us-west-2' }}
+
+      - name: Upload VHD to staging bucket, import snapshot, and register private AMI
+        if: ${{ !inputs.dry_run }}
+        id: register
+        env:
+          IMAGE_FILE: ${{ steps.build.outputs.image_file }}
+          IMAGE_FORMAT: ${{ steps.build.outputs.image_format }}
+          AMI_NAME: ${{ steps.build.outputs.ami_name }}
+          AMI_IMPORT_BUCKET: ${{ vars.AMI_IMPORT_BUCKET }}
+          AWS_REGION: ${{ vars.AWS_REGION || 'us-west-2' }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${AMI_IMPORT_BUCKET}" ]]; then
+            echo "ERROR: Set repository variable AMI_IMPORT_BUCKET (from SelfhostStack output AmiImportBucketName)." >&2
+            exit 1
+          fi
+
+          S3_KEY="ami-builds/${AMI_NAME}.${IMAGE_FORMAT}"
+          cleanup() {
+            aws s3 rm "s3://${AMI_IMPORT_BUCKET}/${S3_KEY}" --region "${AWS_REGION}" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          echo "Uploading ${IMAGE_FILE} to s3://${AMI_IMPORT_BUCKET}/${S3_KEY}..."
+          aws s3 cp "${IMAGE_FILE}" "s3://${AMI_IMPORT_BUCKET}/${S3_KEY}" \
+            --region "${AWS_REGION}" \
+            --sse AES256
+
+          IMPORT_TASK_ID="$(aws ec2 import-snapshot \
+            --region "${AWS_REGION}" \
+            --description "${AMI_NAME}" \
+            --encrypted \
+            --role-name vmimport \
+            --disk-container "Description=${AMI_NAME},Format=${IMAGE_FORMAT},UserBucket={S3Bucket=${AMI_IMPORT_BUCKET},S3Key=${S3_KEY}}" \
+            --query 'ImportTaskId' \
+            --output text)"
+          echo "Started import-snapshot task: ${IMPORT_TASK_ID}"
+
+          SNAPSHOT_ID=""
+          for _ in $(seq 1 120); do
+            STATUS_LINE="$(aws ec2 describe-import-snapshot-tasks \
+              --region "${AWS_REGION}" \
+              --import-task-ids "${IMPORT_TASK_ID}" \
+              --query 'ImportSnapshotTasks[0].SnapshotTaskDetail.[Status,Progress,SnapshotId,StatusMessage]' \
+              --output text)"
+            STATUS="$(echo "${STATUS_LINE}" | awk '{print $1}')"
+            echo "Import status: ${STATUS_LINE}"
+            if [[ "${STATUS}" == "completed" ]]; then
+              SNAPSHOT_ID="$(echo "${STATUS_LINE}" | awk '{print $3}')"
+              break
+            elif [[ "${STATUS}" == "deleted" || "${STATUS}" == "deleting" ]]; then
+              echo "ERROR: Snapshot import failed: ${STATUS_LINE}" >&2
+              exit 1
+            fi
+            sleep 15
+          done
+
+          if [[ -z "${SNAPSHOT_ID}" || "${SNAPSHOT_ID}" == "None" ]]; then
+            echo "ERROR: Timed out waiting for import-snapshot task ${IMPORT_TASK_ID}" >&2
+            exit 1
+          fi
+
+          AMI_ID="$(aws ec2 register-image \
+            --region "${AWS_REGION}" \
+            --name "${AMI_NAME}" \
+            --description "yozakura NixOS ARM64 UEFI image (flake ${GITHUB_SHA})" \
+            --architecture arm64 \
+            --virtualization-type hvm \
+            --ena-support \
+            --boot-mode uefi \
+            --imds-support v2.0 \
+            --root-device-name /dev/xvda \
+            --block-device-mappings "DeviceName=/dev/xvda,Ebs={SnapshotId=${SNAPSHOT_ID},VolumeSize=30,VolumeType=gp3,Encrypted=true,DeleteOnTermination=true}" \
+            --query 'ImageId' \
+            --output text)"
+
+          aws ec2 create-tags \
+            --region "${AWS_REGION}" \
+            --resources "${AMI_ID}" "${SNAPSHOT_ID}" \
+            --tags \
+              "Key=Name,Value=${AMI_NAME}" \
+              "Key=Project,Value=vixygrey-server" \
+              "Key=FlakeRev,Value=${GITHUB_SHA}"
+
+          echo "ami_id=${AMI_ID}" >> "${GITHUB_OUTPUT}"
+          echo "snapshot_id=${SNAPSHOT_ID}" >> "${GITHUB_OUTPUT}"
+
+          {
+            echo "## Custom NixOS ARM64 AMI Registered"
+            echo ""
+            echo "- **AMI ID:** \`${AMI_ID}\`"
+            echo "- **Snapshot ID:** \`${SNAPSHOT_ID}\`"
+            echo "- **Name:** \`${AMI_NAME}\`"
+            echo "- **Region:** \`${AWS_REGION}\`"
+            echo "- **Flake Rev:** \`${GITHUB_SHA}\`"
+            echo ""
+            echo "Update \`amiId\` in local \`cdk/config.json\` before deliberate instance replacement."
+          } >> "${GITHUB_STEP_SUMMARY}"
