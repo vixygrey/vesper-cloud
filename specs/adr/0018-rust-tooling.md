@@ -90,4 +90,13 @@ Adopt a Rust component only when all four conditions hold:
 
 ## Outcome
 
-*Pending empirical verification. Dated outcome addenda for C1 (OpenDAL S3 IMDSv2 check), C2 (Ferron PoC), and C4 (`youki` 7-day staging soak) will be appended here upon completion of tasks `T2.5.4`, `T2.5.5`, and `T5.7`.*
+### 2026-12-11: C1 (`rustic` + OpenDAL S3 IMDSv2 Verification, T2.5.4)
+
+- **Result:** **Verified / Adopted (zero static IAM keys required).**
+- **Evidence:**
+  - Audited `rustic v0.12.0` (`Cargo.lock`: `opendal v0.59.5`, `rustic_backend v0.8.0`) and upstream `apache/opendal v0.59.5` (`core/services/s3/src/{config,backend}.rs`).
+  - `opendal-service-s3` builds `reqsign_aws_v4::DefaultCredentialProvider::builder()` with `disable_ec2_metadata = false` by default (`builder.no_imds()` is only called when `disable_ec2_metadata = true`). Omitting `access_key_id` and `secret_access_key` in `[repository.options]` authenticates automatically via EC2 IMDSv2 instance-profile credentials.
+  - Verified `host/config/rustic/vixygrey-server.toml.tmpl` directly against the official `rustic v0.12.0` binary (`rustic -P <profile> show-config` exited `0` with zero unknown fields under `deny_unknown_fields`, and a full `init` -> `backup` -> `snapshots` -> `forget` (`prune = true`) -> `check --read-data` round-trip exited `0`).
+  - Ubuntu apt `restic` remains installed for independent weekly `restic check --read-data-subset=5%` verification against the shared repository format.
+
+*Pending empirical verification for gated changes C2 (Ferron PoC, `T2.5.5`) and C4 (`youki` 7-day staging soak, `T5.7`). Dated outcome addenda will be appended below upon completion.*

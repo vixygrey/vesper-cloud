@@ -216,7 +216,7 @@ flowchart LR
     - Migrate `host/bootstrap.sh` and `scripts/deploy-host.sh` to invoke `vixygrey-agent bundle fetch`, `host facts`, `secrets render`, and `install-manifest-binaries.sh` (removing host AWS CLI and `envsubst`).
   - **Verification:** CDK Jest assertions (constant UserData, zero `awscli`, metadata tags, bundle SHA-256) and ARM64 boot check (`! command -v aws`).
 
-- [ ] **T2.5.4: Migrate Nightly Backups from `restic` to `rustic` with Tool-Neutral `backup.timer` and Independent Weekly `restic check`** (`#42`)
+- [x] **T2.5.4: Migrate Nightly Backups from `restic` to `rustic` with Tool-Neutral `backup.timer` and Independent Weekly `restic check`** (`#42`)
   - **Files:** `host/config/rustic/vixygrey-server.toml.tmpl`, `host/sbin/backup-to-s3.sh`, `host/systemd/backup.service`, `host/systemd/backup.timer`, `host/systemd/notify-ntfy@.service`, `host/bootstrap.sh`, `specs/adr/0018-rust-tooling.md`
   - **Traces:** `NFR-BKP-001`; SDS §5.1, §5.2; ADR-0018
   - **Work:**
