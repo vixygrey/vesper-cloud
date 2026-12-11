@@ -24,10 +24,9 @@ let
       home = "/var/empty";
     };
     caddy = {
-      uid = 2005;
+      uid = lib.mkForce 2005;
       home = "/srv/caddy";
     };
-    postgres = {
       uid = 2006;
       home = "/srv/postgresql";
     };
