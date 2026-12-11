@@ -267,6 +267,7 @@ export SFTPGO_SMTP_PASSWORD
 if [[ -n "${SFTPGO_ADMIN_PASSWORD}" ]]; then
   write_secret_file "${SECRETS_DIR}/sftpgo.env" "$(
     cat <<EOF
+AWS_REGION=${AWS_REGION}
 SFTPGO_DEFAULT_ADMIN_PASSWORD=${SFTPGO_ADMIN_PASSWORD}
 SFTPGO_SMTP__PASSWORD=${SFTPGO_SMTP_PASSWORD}
 EOF
@@ -349,6 +350,11 @@ if [[ -f "${SCRIPT_DIR}/config/stalwart/plan.ndjson.tmpl" ]]; then
   # shellcheck disable=SC2016
   envsubst '${DOMAIN_NAME} ${AWS_REGION} ${SES_REGION} ${HOSTED_ZONE_ID} ${BUCKET_PREFIX} ${STALWART_ACME_ACCESS_KEY} ${STALWART_S3_REGION_ENUM} ${STALWART_S3_ACCESS_KEY_JSON} ${STALWART_S3_SECRET_KEY_JSON} ${SES_SMTP_USER} ${FORGEJO_SMTP_PASSWORD} ${SFTPGO_SMTP_PASSWORD} ${ENTE_SMTP_PASSWORD}' \
     <"${SCRIPT_DIR}/config/stalwart/plan.ndjson.tmpl" >"${SECRETS_DIR}/stalwart-plan.ndjson"
+fi
+if [[ -f "${SCRIPT_DIR}/config/sftpgo/sftpgo.json.tmpl" ]]; then
+  # shellcheck disable=SC2016
+  envsubst '${DOMAIN_NAME} ${BUCKET_PREFIX} ${AWS_REGION}' \
+    <"${SCRIPT_DIR}/config/sftpgo/sftpgo.json.tmpl" >"${CFG_DIR}/sftpgo/sftpgo.json"
 fi
 if [[ -f "${SCRIPT_DIR}/config/ente/museum.yaml.tmpl" ]]; then
   install -m 0600 -o root -g root /dev/null "${SECRETS_DIR}/museum.yaml"
