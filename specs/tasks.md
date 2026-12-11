@@ -295,7 +295,7 @@ flowchart LR
     - Wire `vesperine` into `selfhost-secrets.service`, `vesperine-digest.timer`, and SSH interactive login (`10.8.0.1:2222`).
   - **Verification:** `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo deny check`, `cargo audit`, and `nix build .#vesperine` pass with zero OpenSSL deps.
 
-- [ ] **T3.5.5: Implement Native NixOS Core Plane (`blocky`, `caddy` Wildcard DNS-01, `soft-serve` + Hooks, `ntfy` + `agents`, `stalwart` 1.x + VTODO, `backup.nix`) and Retire Legacy `host/` (`ADR-0020`, `ADR-0021`)** (`#61`)
+- [x] **T3.5.5: Implement Native NixOS Core Plane (`blocky`, `caddy` Wildcard DNS-01, `soft-serve` + Hooks, `ntfy` + `agents`, `stalwart` 1.x + VTODO, `backup.nix`) and Retire Legacy `host/` (`ADR-0020`, `ADR-0021`)** (`#61`)
   - **Files:** `nix/hosts/server/services/{blocky,caddy,soft-serve,ntfy,stalwart}.nix`, `nix/hosts/server/backup.nix`, `nix/pkgs/stalwart.nix`, `scripts/seed-secrets.sh`, `scripts/gen-wireguard.sh`, removal of legacy `host/` Ubuntu files & `.github/workflows/ci.yml` Quadlet steps
   - **Traces:** `FR-NET-003`, `FR-NET-004`, `FR-SVC-001`, `FR-SVC-002`, `FR-SVC-005`, `FR-THEME-001`, `NFR-SEC-003`, `NFR-SEC-007`, `NFR-BKP-001`; SDS §4.1-§4.6, §4.10, §5.1; ADR-0018, ADR-0020, ADR-0021
   - **Work:**

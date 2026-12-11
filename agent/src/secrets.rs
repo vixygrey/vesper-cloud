@@ -42,13 +42,13 @@ pub const OWNER_SOFT_SERVE: ServiceOwner = ServiceOwner {
 };
 pub const OWNER_NTFY: ServiceOwner = ServiceOwner {
     user: "ntfy-sh",
-    uid: 2005,
-    gid: 2005,
+    uid: 2003,
+    gid: 2003,
 };
 pub const OWNER_ENTE: ServiceOwner = ServiceOwner {
     user: "ente",
-    uid: 2006,
-    gid: 2006,
+    uid: 2007,
+    gid: 2007,
 };
 pub const OWNER_MINIFLUX: ServiceOwner = ServiceOwner {
     user: "miniflux",

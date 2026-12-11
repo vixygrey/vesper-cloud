@@ -3,12 +3,12 @@ set -euo pipefail
 umask 077
 
 # Generates high-entropy secrets and seeds AWS SSM Parameter Store SecureStrings under
-# /vesper-cloud/*. Never prints secrets to stdout/scrollback; writes newly generated
+# /vesper-cloud/secrets/*. Never prints secrets to stdout/scrollback; writes newly generated
 # operator-escrow secrets strictly to 0600 .secrets/escrow-once.txt (or pipes via SECRET_MANAGER_CMD).
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CONFIG_FILE="${REPO_ROOT}/cdk/config.json"
-SSM_PREFIX="/vesper-cloud"
+SSM_PREFIX="/vesper-cloud/secrets"
 FORCE=0
 DRY_RUN=0
 MINT_SES_KEY=0
@@ -268,33 +268,49 @@ if [[ "${DRY_RUN}" -eq 1 ]]; then
   echo "[dry-run] would seed SecureString ${SSM_PREFIX}/ssh/host_ed25519_key (Persisted host SSH Ed25519 key)"
 else
   if [[ ! -f "${SSH_HOST_KEY}" ]]; then
-    ssh-keygen -t ed25519 -N "" -C "vesper-cloud-host" -f "${SSH_HOST_KEY}" >/dev/null
+    ssh-keygen -t ed25519 -N "" -C "vesperine-host" -f "${SSH_HOST_KEY}" >/dev/null
     chmod 600 "${SSH_HOST_KEY}"
   fi
   put_secret "${SSM_PREFIX}/ssh/host_ed25519_key" "$(cat "${SSH_HOST_KEY}")" "Persisted host SSH Ed25519 private key"
 fi
 
-# 3. Backup, Forgejo, ntfy, Stalwart, SFTPGo, FreshRSS, Linkding, Syncthing, and Ente secrets
-seed_random_secret "${SSM_PREFIX}/restic/password" "rand_b64 32" "Restic backup repository password" "RESTIC_REPOSITORY_PASSWORD"
+# 2b. Optional admin SSH public key & soft-serve initial admin key (seeded from ADMIN_SSH_PUBKEY_FILE if present)
+ADMIN_PUBKEY_FILE="${ADMIN_SSH_PUBKEY_FILE:-${HOME}/.ssh/id_ed25519.pub}"
+if [[ "${DRY_RUN}" -eq 1 ]]; then
+  echo "[dry-run] would seed SecureString ${SSM_PREFIX}/ssh/admin_authorized_keys and ${SSM_PREFIX}/soft-serve/admin_ssh_pubkey (from ${ADMIN_PUBKEY_FILE})"
+elif [[ -r "${ADMIN_PUBKEY_FILE}" ]]; then
+  admin_pub="$(cat "${ADMIN_PUBKEY_FILE}")"
+  put_secret "${SSM_PREFIX}/ssh/admin_authorized_keys" "${admin_pub}" "Admin SSH authorized key for vesperine"
+  put_secret "${SSM_PREFIX}/soft-serve/admin_ssh_pubkey" "${admin_pub}" "Initial admin SSH key for soft-serve"
+  unset admin_pub
+else
+  echo "Note: ${ADMIN_PUBKEY_FILE} not found; set ADMIN_SSH_PUBKEY_FILE=/path/to/key.pub to seed admin SSH & soft-serve keys."
+fi
 
-seed_random_secret "${SSM_PREFIX}/forgejo/secret_key" "rand_hex 32" "Forgejo SECRET_KEY"
-seed_random_secret "${SSM_PREFIX}/forgejo/internal_token" "rand_hex 32" "Forgejo INTERNAL_TOKEN"
-seed_random_secret "${SSM_PREFIX}/forgejo/admin_password" "rand_b64 24" "Forgejo admin password" "FORGEJO_ADMIN_PASSWORD"
-seed_random_secret "${SSM_PREFIX}/forgejo/smtp_password" "rand_b64 24" "Forgejo internal SMTP password"
+# 3. Consolidated ADR-0021 secrets: rustic/restic, ntfy (incl. revocable desktop token), Stalwart 1.x, Miniflux, Atuin, Ente
+seed_random_secret "${SSM_PREFIX}/restic/password" "rand_b64 32" "rustic/restic backup repository password" "RESTIC_REPOSITORY_PASSWORD"
 
 seed_bcrypt_secret "${SSM_PREFIX}/ntfy/admin_password_hash" "ntfy admin bcrypt password hash" "NTFY_ADMIN_PASSWORD"
 seed_bcrypt_secret "${SSM_PREFIX}/ntfy/server_password_hash" "ntfy server alert user bcrypt password hash" "NTFY_SERVER_USER_PASSWORD"
 seed_random_secret "${SSM_PREFIX}/ntfy/server_token" "rand_ntfy_token" "ntfy host alert bearer token"
+seed_random_secret "${SSM_PREFIX}/ntfy/desktop_token" "rand_ntfy_token" "ntfy revocable write-only desktop token (agents + alerts)" "NTFY_DESKTOP_TOKEN"
 
 seed_random_secret "${SSM_PREFIX}/stalwart/admin_password" "rand_b64 24" "Stalwart 1.x admin password" "STALWART_ADMIN_PASSWORD"
 seed_random_secret "${SSM_PREFIX}/stalwart/api_key" "rand_hex 32" "Stalwart 1.x management API key"
 
-seed_random_secret "${SSM_PREFIX}/sftpgo/admin_password" "rand_b64 24" "SFTPGo admin password" "SFTPGO_ADMIN_PASSWORD"
-seed_random_secret "${SSM_PREFIX}/sftpgo/smtp_password" "rand_b64 24" "SFTPGo internal SMTP password"
+if [[ "${DRY_RUN}" -eq 1 ]]; then
+  echo "[dry-run] would seed SecureString ${SSM_PREFIX}/miniflux/admin_credentials (Miniflux ADMIN_USERNAME/ADMIN_PASSWORD file)"
+elif [[ "${FORCE}" -eq 1 ]] || ! ssm_exists "${SSM_PREFIX}/miniflux/admin_credentials"; then
+  mf_pw="$(rand_b64 24)"
+  mf_creds="$(printf 'ADMIN_USERNAME=admin\nADMIN_PASSWORD=%s\n' "${mf_pw}")"
+  record_escrow "MINIFLUX_ADMIN_PASSWORD" "${mf_pw}"
+  put_secret "${SSM_PREFIX}/miniflux/admin_credentials" "${mf_creds}" "Miniflux admin credentials EnvironmentFile"
+  unset mf_pw mf_creds
+else
+  echo "[skip] ${SSM_PREFIX}/miniflux/admin_credentials already exists (pass --force to rotate)"
+fi
 
-seed_random_secret "${SSM_PREFIX}/freshrss/admin_password" "rand_b64 24" "FreshRSS admin password" "FRESHRSS_ADMIN_PASSWORD"
-seed_random_secret "${SSM_PREFIX}/linkding/superuser_password" "rand_b64 24" "Linkding superuser password" "LINKDING_SUPERUSER_PASSWORD"
-seed_bcrypt_secret "${SSM_PREFIX}/syncthing/gui_password_bcrypt" "Syncthing GUI bcrypt password hash" "SYNCTHING_GUI_PASSWORD"
+seed_random_secret "${SSM_PREFIX}/atuin/db_password" "rand_hex 24" "Atuin PostgreSQL password"
 
 seed_random_secret "${SSM_PREFIX}/ente/db_password" "rand_hex 24" "Ente Postgres password"
 seed_random_secret "${SSM_PREFIX}/ente/key_encryption" "rand_b64 32" "Ente 32-byte encryption key"
@@ -302,7 +318,6 @@ seed_random_secret "${SSM_PREFIX}/ente/key_hash" "rand_b64 64" "Ente 64-byte has
 seed_random_secret "${SSM_PREFIX}/ente/jwt_secret" "rand_b64 32" "Ente 32-byte JWT secret"
 seed_random_secret "${SSM_PREFIX}/ente/smtp_password" "rand_b64 24" "Ente internal SMTP password"
 
-# 4. Optional SES SMTP relay IAM access key minting + SigV4 SMTP password derivation
 if [[ "${MINT_SES_KEY}" -eq 1 ]]; then
   if [[ "${DRY_RUN}" -eq 1 ]]; then
     echo "[dry-run] would mint IAM access key for vesper-cloud-ses-smtp-relay and derive SigV4 SES SMTP password for ${SES_REGION}"
