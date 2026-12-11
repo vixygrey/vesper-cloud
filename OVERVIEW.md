@@ -77,13 +77,13 @@ Replace a set of commercial cloud services with modular, open-source services th
 | # | Principle | What it means in practice |
 |---|---|---|
 | P1 | **Everything as code** | CDK defines AWS resources. A versioned config bundle defines host config. Nothing is configured by hand except the documented manual steps. |
-| P2 | **Small, single-purpose services** | Mostly Go/Rust binaries, no Nextcloud-style monoliths, one container per concern. |
-| P3 | **Declarative containers** | Rootful Podman managed by systemd Quadlets (`.container` and `.network` only; Ubuntu 24.04 ships Podman 4.9). |
-| P4 | **Minimal long-lived credentials** | Use the instance profile and IMDSv2 wherever an SDK supports it. Where it can't (SES SMTP, possibly Ente), use narrowly scoped IAM users whose secrets live in SSM SecureString and are rendered at boot. |
-| P5 | **VPN-gated admin plane** | SSH, admin UIs, DNS and sync are reachable only through WireGuard. This is enforced by host firewall, bind addresses, split-horizon DNS and Caddy matchers, in layers. |
-| P6 | **Recoverable by construction** | Keys are generated once and stored off-box. Bootstrap is idempotent. The S3 buckets are versioned and the instance can't purge them. |
-| P7 | **Controlled updates** | OS security patches apply automatically outside the backup window; container images pin exact versions + SHA256 digests updated via Renovate PRs (ADR-0017). |
-| P8 | **Fits a 4 GB Graviton host** | Every service has a memory budget, and new services must justify their footprint. |
+| P2 | **Small, single-purpose services** | Mostly Go/Rust binaries, no Nextcloud-style monoliths, one isolated unit per concern. |
+| P3 | **Declarative host** | NixOS configured by a flake in this repo (`ADR-0020`): native systemd-sandboxed modules first, loopback-only Podman `oci-containers` only when no native module exists. |
+| P4 | **Minimal long-lived credentials** | Use the instance profile and IMDSv2 on EC2 and IAM Identity Center on devices. Secrets live in SSM and materialize into tmpfs `/run/secrets` (`0400`), never `/nix/store`. |
+| P5 | **VPN-gated admin plane** | SSH, admin UIs, and DNS are reachable only through WireGuard. This is enforced by native `nftables`, bind addresses, split-horizon DNS and reverse proxy matchers, in layers. |
+| P6 | **Recoverable by construction** | Keys are generated once and stored off-box. Host state is reproducible from `flake.lock` with boot-level generation rollback. S3 buckets are versioned and the instance can't purge them. |
+| P7 | **Controlled updates** | `system.autoUpgrade` stays off. Weekly `flake.lock` PRs (and immediate advisory PRs) build in CI, sign into S3, and switch via `Selfhost-Switch`; kernel changes reboot in the `05:30 UTC` window. |
+| P8 | **Fits a 4 GB Graviton host** | Host never evaluates or builds Nix configs; native services carry `MemoryMax=` caps and stay well under the 4 GiB ceiling. |
 
 ---
 
@@ -100,30 +100,30 @@ Replace a set of commercial cloud services with modular, open-source services th
                                   │
                      ┌────────────▼────────────┐   Security Group:
                      │   EC2 t4g.medium (ARM)  │   25,80,443,465,587,993,
-                     │   Ubuntu 24.04 LTS      │   22/tcp (Forgejo), 51820/udp
-                     │   nftables host FW      │
+                     │   NixOS (flake AMI)     │   22/tcp (Git), 51820/udp
+                     │   native nftables FW    │
                      └────────────┬────────────┘
         ┌──────────────────────────┼──────────────────────────────────┐
-        │ eth0 (private IP / EIP)  │                wg0 10.8.0.1/24   │
+        │ ens5 (private IP / EIP)  │                wg0 10.8.0.1/24   │
         │                          │                                  │
         │  ┌───────────────────────▼───────┐   ┌─────────────────────┐│
         │  │ Caddy :80/:443 (TLS, routing) │   │ sshd  10.8.0.1:22   ││
         │  │  public paths → anyone        │   │ Blocky 10.8.0.1:53  ││
         │  │  admin paths → 10.8.0.0/24    │   │  (split-horizon DNS)││
         │  └───────┬───────────────────────┘   └─────────────────────┘│
-        │          │ selfhosted.network                               │
+        │          │ 127.0.0.1 / Unix sockets (systemd sandboxed)     │
         │  ┌───────▼──────────────────────────────────────────────┐   │
-        │  │ Stalwart  Forgejo  Ente(museum+web+pg)               │   │
-        │  │ ntfy  FreshRSS  Linkding                             │   │
+        │  │ Stalwart  Git(Forgejo/Soft-Serve)  Ente + Postgres   │   │
+        │  │ ntfy  RSS(FreshRSS/Miniflux)  Linkding (optional)    │   │
         │  └───┬─────────────┬──────────────┬─────────────────────┘   │
-        │      │:25/465/587/993 direct      │ /srv on EBS (data vol)  │
+        │      │:25/465/587/993 direct      │ /srv on EBS (by-label)  │
         └──────┼─────────────┼──────────────┼─────────────────────────┘
                │             │              │
-      SES relay:587   S3 Gateway Endpoint   rustic (daily)
+      SES relay:587   S3 Gateway Endpoint   rustic (daily) + nix-cache (pull)
                │             │              │
         ┌──────▼───┐  ┌──────▼──────────────▼────────────┐   ┌───────────────┐
         │ Amazon   │  │ S3 (EC2): ente-photos | mail-blobs│  │ CloudWatch    │
-        │ SES      │  │           ec2-backups (versioned) │  │ alarms → SNS  │
+        │ SES      │  │   ec2-backups | nix-cache (RO)    │  │ alarms → SNS  │
         └──────────┘  └──────────────────────────────────┘   │ → alertEmail  │
                                                              └───────────────┘
    Clients (direct HTTPS to AWS S3 & Bedrock via IAM Identity Center)
@@ -176,12 +176,12 @@ Host SSH (`10.8.0.1:22`) and DNS (53) are reachable only through the tunnel; nft
 | Setting | Value |
 |---|---|
 | Instance | `t4g.medium` (2 vCPU, 4 GiB, Graviton) |
-| AMI | Canonical Ubuntu 24.04 LTS ARM64 via `MachineImage.fromSsmParameter('/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id')` |
+| AMI | Private flake-built NixOS ARM64 AMI ID from `cdk/config.json` (placeholder `ami-0123456789abcdef0`; built in CI on manual dispatch) |
 | Launch | `ec2.LaunchTemplate` with `requireImdsv2: true`, **`httpPutResponseHopLimit: 2`** |
-| Root volume | 20 GB gp3, encrypted (OS + container images) |
-| Data volume | 40 GB gp3, encrypted, mounted at `/srv`, `RemovalPolicy.RETAIN`/`SNAPSHOT` |
+| Root volume | **30 GB** gp3, encrypted (`/nix` store + 10 bootable generations, weekly `nix.gc`) |
+| Data volume | 40 GB gp3, encrypted, formatted once with label `srv` and mounted at `/srv`, `RemovalPolicy.RETAIN` |
 | Credit spec | **`unlimited`**, with a `CPUSurplusCreditsCharged` alarm [D5] |
-| UserData | Minimal loader only (§17.2) |
+| UserData | Empty or constant (`virtualisation.amazon-init.enable = false` inside the AMI) |
 | Detailed monitoring | Off (basic 5-min metrics are enough) |
 
 ### 4.4 Object storage — `StorageConstruct`
@@ -331,30 +331,29 @@ Caddy also serves `/.well-known/caldav` and `/.well-known/carddav` redirects for
 
 ## 6. Service Catalog
 
-All web services attach to `selfhosted.network` (rootful Podman bridge). Images are **fully qualified** and pinned to **exact versions + SHA256 digests** updated via Renovate PRs (ADR-0017; no `AutoUpdate=registry`). Common Quadlet hardening: `NoNewPrivileges=true`, `DropCapability=ALL` (add back only what's required), `ReadOnly=true` where the app allows, a memory cap via `PodmanArgs=--memory=…`, no `:Z`. See [`specs/design.md` §4](./specs/design.md) for the normative version matrix.
+Services run as **native NixOS modules** (`nixos-26.11`, with documented overlays in `nix/pkgs/` where upstream versions lag) hardened with systemd sandboxing (`ProtectSystem=strict`, `PrivateTmp=true`, `NoNewPrivileges=true`, exposure `<= 4.0`, `NFR-SEC-007`) and `MemoryMax=` limits. Any remaining workload without a native module runs via `virtualisation.oci-containers` (Podman backend) bound strictly to `127.0.0.1` with `@sha256:` digest pins (`ADR-0017`). See [`specs/design.md` §4](./specs/design.md) for the normative module matrix.
 
-| Service | Image (pinned with `@sha256:...` via Renovate) | Hostname / bind | Internal port | Persistent data | DB | Consistent backup method | Admin exposure | Mem budget* |
-|---|---|---|---|---|---|---|---|---|
-| Reverse proxy (Caddy active; Ferron deferred) | `docker.io/library/caddy:<2.x-alpine>` *(Ferron 2.8.1 failed Criterion 8, ADR-0018)* | `:80/tcp`, `:443/tcp` (0.0.0.0) | — | `/srv/caddy/{data,config}` | — | file copy | n/a | 64 MB |
-| Stalwart | `docker.io/stalwartlabs/stalwart:<1.x>` | `mail.`; host `:25,:465,:587,:993` | 8080 | `/srv/stalwart` + S3 `${bucketPrefix}-mail-blobs` [D9] | RocksDB (embedded) | Built-in online RocksDB checkpoint backup; blobs protected by S3 versioning | VPN (Caddy policy) | 384 MB |
-| Forgejo | `codeberg.org/forgejo/forgejo:<15.x-rootless>` (LTS) | `git.`; host `<private-ip>:22 -> 2222` [D7] | 3000, 2222 | `/srv/forgejo` (incl. the secrets repo) | SQLite | `sqlite3 .backup` (**critical**: holds the secrets repo) | VPN | 384 MB |
-| Ente server | `ghcr.io/ente/server:<pinned>` | `photos-api.` | 8080 | S3 + rendered `museum.yaml` | → Postgres | — | CLI only | 192 MB |
-| Ente web | `ghcr.io/ente/web:<pinned>` | `photos.`, `albums.` | 3000/3002 | — (static) | — | — | — | 96 MB |
-| Postgres | `docker.io/library/postgres:<16.x-alpine>` | internal only | 5432 | `/srv/ente/postgres` | Postgres | `pg_dumpall` | — | 256 MB |
-| ntfy | `docker.io/binwiederhier/ntfy:<v2.x>` | `ntfy.`; loopback `127.0.0.1:2586` | 80 | `/srv/ntfy` | SQLite (auth + cache) | `sqlite3 .backup` | n/a | 48 MB |
-| FreshRSS | `docker.io/freshrss/freshrss:<1.x>` | `rss.` | 80 | `/srv/freshrss` | SQLite | `sqlite3 .backup` | in-app | 128 MB |
-| Linkding | `docker.io/sissbruecker/linkding:<1.x>` | `links.` | 9090 | `/srv/linkding` | SQLite | `sqlite3 .backup` | VPN (Django admin) | 192 MB |
-| Blocky | `ghcr.io/0xerr0r/blocky:<v0.x>` | `10.8.0.1:53` tcp/udp | — | config in `/etc/vixygrey-server/config/blocky` | — | rebuildable from Git | VPN only | 160 MB |
+| Service | NixOS Module / Runtime | Hostname / bind | Persistent data (`/srv`) | DB | Consistent backup method | Admin exposure |
+|---|---|---|---|---|---|---|
+| Reverse proxy | `services.caddy` *(active; Ferron deferred per ADR-0018)* | `:80/tcp`, `:443/tcp` | `/srv/caddy` | — | file copy | n/a |
+| Stalwart | `services.stalwart` *(overlay to 1.x if needed)* | `mail.`; `:25,:465,:587,:993`, `127.0.0.1:8080` | `/srv/stalwart` + S3 `mail-blobs` [D9] | RocksDB | Online RocksDB checkpoint; blobs versioned in S3 | VPN (proxy policy) |
+| Git hosting | `services.forgejo` *(pending: `services.soft-serve`)* | `git.`; `<private-ip>:22`, `127.0.0.1:3000` [D7] | `/srv/forgejo` (incl. secrets repo) | SQLite | `sqlite3 .backup` (**critical**: holds secrets repo) | VPN |
+| Ente | `services.ente` *(or loopback OCI; web pending)* | `photos-api.` (`photos.`, `albums.` if web kept) | S3 `ente-photos` | → PostgreSQL | — | CLI only |
+| PostgreSQL | `services.postgresql` *(pinned major 16)* | Local socket / `127.0.0.1:5432` | `/srv/postgresql` | Postgres | `pg_dumpall` | — |
+| ntfy | `services.ntfy-sh` | `ntfy.`; loopback `127.0.0.1:2586` | `/srv/ntfy` | SQLite | `sqlite3 .backup` | n/a |
+| RSS | `services.freshrss` *(pending: `services.miniflux`)* | `rss.` | `/srv/freshrss` (or Postgres) | SQLite / Postgres | `sqlite3 .backup` / `pg_dumpall` | in-app |
+| Linkding | `services.linkding` *(pending: keep or drop)* | `links.` | `/srv/linkding` | SQLite | `sqlite3 .backup` | VPN (Django admin) |
+| Blocky | `services.blocky` | `10.8.0.1:53` tcp/udp | — (declarative Nix config) | — | reproducible from flake | VPN only |
 
-\*These are starting caps to tune after a week of `podman stats`. Total ≈ **2.0 GB** across 10 containers (after removing SFTPGo and Syncthing per `ADR-0019`), leaving generous room for the OS, page cache and burst. Add a 2 GB swapfile or zram.
+Native execution avoids per-container runtime overhead, keeping steady-state memory well under **2.0 GB** on the 4 GiB host alongside a 2 GiB swapfile.
 
 ### 6.1 Service notes
 
-- **Stalwart:** TLS for 465/587/993 comes from Stalwart's own ACME client using DNS-01 on Route 53 (a built-in provider) [D2]. Message bodies and attachments go to the S3 blob store `<bucket-prefix>-mail-blobs`; only the index stays on `/srv` [D9]. Trust Caddy as a proxy (forwarded headers) for HTTP. Outbound relay is `email-smtp.<sesRegion>.amazonaws.com:587` with STARTTLS. Let SES Easy DKIM sign outbound mail; don't double-sign.
-- **Forgejo:** `DISABLE_REGISTRATION=true`, `REQUIRE_SIGNIN_VIEW=true`, `SSH_PORT=22` (container port published on the instance's private IP:22) [D7], SMTP through Stalwart. It is also the sync remote for your secret manager, so it now holds the most valuable data on the box (see §6.2).
-- **Ente:** the mobile and desktop apps are pointed at `https://photos-api.<domain>`. `museum.yaml` sets `apps.public-albums: https://albums.<domain>`, S3 bucket config, `key.*`/`jwt.*` secrets from SSM, and SMTP through Stalwart for OTPs. Admin whitelisting is done with the Ente CLI.
-- **ntfy:** declarative `auth-default-access: deny-all`, `auth-users`, `auth-access` (`*:up*:write-only` for UnifiedPush and `server:alerts:wo`), and `auth-tokens` rendered from SSM. Also published on `127.0.0.1:2586` for reliable host alerting.
-- **Blocky unit:** `Requires=wg-quick@wg0.service` and `After=wg-quick@wg0.service`.
+- **Stalwart:** TLS for 465/587/993 comes from Stalwart's own ACME client using DNS-01 on Route 53 [D2]. Message bodies and attachments go to `<bucket-prefix>-mail-blobs`; metadata/index stays on `/srv/stalwart` [D9]. Outbound relay is `email-smtp.<sesRegion>.amazonaws.com:587` with STARTTLS and SES Easy DKIM.
+- **Git hosting:** Holds the private ciphertext repo for your Git-synced secret manager (see §6.2) with per-device write deploy keys and non-exempt force-push protection.
+- **Ente:** Mobile and desktop apps point at `https://photos-api.<domain>`, targeting `<bucket-prefix>-ente-photos` (replicated to `us-east-2`).
+- **ntfy:** Declarative `auth-default-access: deny-all`, `auth-users`, `auth-access` (`*:up*:write-only`, `server:alerts:wo`), and `auth-tokens` loaded from `/run/secrets`.
+- **Blocky and `sshd`:** Ordered after `wg0` (`10.8.0.1` bind only).
 ### 6.2 Secrets repository (your Git-synced secret manager)
 
 Vaultwarden is out of scope. Passwords and secrets come from your own secret manager, which encrypts on the client and syncs through a private Forgejo repo. That changes a few things:
@@ -467,36 +466,35 @@ App mail:  Forgejo, Ente ─► stalwart:587 (internal, per-app creds) ─► SE
 
 ### 10.2 Layers
 
-1. **`rustic` → S3** (daily, 03:15 UTC, with weekly independent `restic check`): application-consistent dumps plus `/srv` (excluding live DB files), `/etc/wireguard`, `/etc/containers/systemd`, `/etc/vixygrey-server` (non-secret).
+1. **`rustic` → S3** (daily, 03:15 UTC, in `nix/hosts/server/backup.nix`, with weekly independent `restic check`): application-consistent dumps plus `/srv` (excluding live DB files). OS and service configs come from the Git flake and do not need backing up.
 2. **S3 versioning** on all buckets, with the instance denied version purge.
 3. **EBS snapshots** via Data Lifecycle Manager (daily, keep 7) for fast whole-volume rollback.
 4. **Clients as replicas:** Git clones (including the secrets repo) and desktop local documents (`rclone bisync`).
 
-### 10.3 Backup job — `/usr/local/sbin/backup-to-s3.sh`
+### 10.3 Backup job — `nix/hosts/server/backup.nix`
 
 ```
 1. Pre-dump (to /srv/_dumps, then fsync):
-   - sqlite3 .backup for forgejo, ntfy (auth+cache), freshrss, linkding
-   - podman exec postgres pg_dumpall | zstd
+   - sqlite3 .backup for active SQLite services
+   - pg_dumpall | zstd for PostgreSQL
    - Stalwart 1.x built-in online RocksDB checkpoint backup (zero downtime)
-2. rustic -P vixygrey-server backup   (uses /etc/rustic/vixygrey-server.toml; excludes live DBs & secrets)
-3. rustic -P vixygrey-server forget --prune   (keep 7 daily / 4 weekly / 6 monthly)
-4. restic check --read-data-subset=5%   (weekly independent second-implementation check)
-5. On success: vixygrey-agent metric put BackupSuccess 1; vixygrey-agent notify (priority low)
-   On failure: vixygrey-agent notify (priority high); missing heartbeat triggers CloudWatch alarm
+2. rustic -P /etc/rustic/vixygrey-server.toml backup   (password from tmpfs /run/secrets; backs up /srv)
+3. rustic -P /etc/rustic/vixygrey-server.toml forget   (prune = true; keep 7 daily / 4 weekly / 6 monthly)
+4. restic check --read-data-subset=5%                  (weekly independent second-implementation check)
+5. On success: publish CloudWatch BackupSuccess = 1; notify loopback ntfy (priority low)
+   On failure: notify loopback ntfy (priority high); missing heartbeat triggers CloudWatch alarm
 ```
 
-Repository: `${bucketPrefix}-ec2-backups` (S3 Standard, IMDSv2 instance profile). The runner unit is tool-neutral `backup.service` and the schedule is `backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`, `systemd-inhibit --what=shutdown`).
+Repository: `${bucketPrefix}-ec2-backups` (S3 Standard, IMDSv2 instance profile). Scheduled by tool-neutral `backup.service` / `backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`, `systemd-inhibit --what=shutdown`).
 
 ### 10.4 Bare-metal restore (outline; full procedure goes in `docs/runbooks/restore.md`)
 
-1. `cdk deploy` (or replace the instance). The EIP, buckets, data volume (if retained) and SSM parameters survive.
-2. Constant UserData verifies and installs `vixygrey-agent`, fetches the host bundle, and runs `bootstrap.sh`, bringing up WireGuard **with the original keys**, so clients reconnect with no changes.
-3. Stop all Quadlet units.
-4. Restore `/srv` and `/etc/*` paths using `rustic restore` or `restic restore` (both tools share the repository format and are documented in `docs/runbooks/restore.md`).
-5. Load dumps: copy SQLite backups into place; `psql < dumpall`; restore Stalwart checkpoint.
-6. Start units in dependency order; run verification (§17.4).
-7. Confirm mail flow, push, sync, and a photo upload end to end.
+1. `cdk deploy` (or replace the instance from the private NixOS AMI). The EIP, buckets, data volume (if retained) and SSM parameters survive.
+2. On boot, `selfhost-secrets.service` fetches WireGuard keys and secrets from SSM into `/run/secrets` (`0400`), bringing up `wg0` with the original keys so clients reconnect with no changes.
+3. Stop stateful services; restore `/srv` using `rustic restore` or `restic restore` (pinned UIDs/GIDs in `users.nix` preserve ownership automatically).
+4. Load dumps: copy SQLite backups into place; `psql < dumpall`; restore Stalwart checkpoint.
+5. Start services; run `scripts/verify.sh`.
+6. Confirm mail flow, push, sync, and a photo upload end to end.
 
 **Test cadence:** mandatory go-live restore drill before production cutover, then quarterly into a throwaway instance alternating between `rustic` and `restic`.
 ---
@@ -505,16 +503,13 @@ Repository: `${bucketPrefix}-ec2-backups` (S3 Standard, IMDSv2 instance profile)
 
 | Layer | Mechanism | Policy |
 |---|---|---|
-| Host packages | `unattended-upgrades` | Security pocket; **auto-reboot 05:30 UTC** when required (backups hold a `systemd-inhibit` lock) |
-| Containers | Renovate PRs (ADR-0017) | Exact version + SHA256 digest pinning; `podman-auto-update.timer` disabled; deployed via PR + CI; `crun` default until gated `youki` soak passes (ADR-0018) |
-| Non-apt host binaries | `host/manifest/binaries.toml` + Renovate PRs (`NFR-SEC-005`) | Pinned exact version + SHA-256 (`rustic`, `youki`, `vixygrey-agent`); fail closed on mismatch |
-| Rust host agent (`agent/`) | Cargo CI (`fmt`, `clippy`, `test`, `deny`, `audit`) + Renovate | Static `aarch64-unknown-linux-musl` GitHub release; delivered via IMDSv2 instance tags |
-| Major versions | Manual PR in this repo | Snapshot → bump tag/digest → deploy bundle → verify |
-| Forgejo | LTS track (`15.x-rootless` → v19 LTS in 2027) | Follow LTS only |
-| Ubuntu | 24.04 LTS | Plan the 26.04 move after its first point release |
+| NixOS packages & services | Scheduled weekly `flake.lock` PR + CI (`nix.yml`) | `system.autoUpgrade` is **off**; CI builds on ARM64, signs into `<bucket-prefix>-nix-cache`, and triggers `Selfhost-Switch`; urgent advisories open an immediate PR |
+| Kernel updates | `Selfhost-Switch` kernel-diff check | Schedules reboot in the `05:30 UTC` post-backup window only when booted kernel != current kernel |
+| Rollback | SSM Run Command (`docs/runbooks/rollback.md`) | Switches back to prior profile generation (`configurationLimit = 10`) with zero rebuild |
+| Remaining OCI containers (if any) | Renovate PRs (`ADR-0017`) | Exact version + `@sha256:` digest pins; loopback-only |
+| Major NixOS release | Manual `flake.nix` branch bump PR | Update `nixos-26.11` -> next stable branch, verify in staging, merge -> `Selfhost-Switch` |
 | CDK / Node / Actions deps | Renovate PRs | Weekly/monthly |
 ---
-
 ## 12. Monitoring & Alerting
 
 | Signal | Source | Destination |
@@ -626,6 +621,20 @@ Levers: a 1-year Compute Savings Plan (roughly a third off compute), keeping pho
 .
 ├── README.md
 ├── OVERVIEW.md                  ← this document
+├── AGENTS.md
+├── flake.nix / flake.lock       ← NixOS host flake (pinned to nixos-26.11)
+├── nix/
+│   ├── hosts/server/
+│   │   ├── default.nix          (imports, networking, nix.gc, boot generation limit)
+│   │   ├── hardware-ec2.nix     (amazon-image, amazon-init=false, /srv label mount, swap)
+│   │   ├── users.nix            (pinned static UIDs/GIDs for all services)
+│   │   ├── firewall.nix         (declarative networking.nftables)
+│   │   ├── wireguard.nix        (wg0 10.8.0.1/24)
+│   │   ├── secrets.nix          (selfhost-secrets.service: SSM → tmpfs /run/secrets)
+│   │   ├── backup.nix           (rustic nightly backup + weekly restic check)
+│   │   └── services/*.nix       (one systemd-sandboxed module per service)
+│   ├── pkgs/                    (documented package overlays/overrides)
+│   └── lib/                     (shared hostname list & systemd hardening preset)
 ├── cdk/
 │   ├── bin/app.ts
 │   ├── lib/
@@ -634,62 +643,55 @@ Levers: a 1-year Compute Savings Plan (roughly a third off compute), keeping pho
 │   │   ├── constructs/
 │   │   │   ├── networking.ts    (VPC, SG, EIP, S3 gateway endpoint)
 │   │   │   ├── storage.ts       (5 primary buckets, versioning, Intelligent-Tiering, Object Lock, CRR, CORS)
-│   │   │   ├── compute.ts       (launch template, role, data volume, constant zero-AWS-CLI UserData)
+│   │   │   ├── nix-cache.ts     (<bucket-prefix>-nix-cache bucket, 90d lifecycle)
+│   │   │   ├── deploy.ts        (GitHub OIDC deploy & AMI roles, Selfhost-Switch SSM document)
+│   │   │   ├── compute.ts       (launch template w/ custom AMI, 30 GB root, instance role, /srv volume)
 │   │   │   ├── dns-mail.ts      (9 A records, mail DNS, SES identity, MAIL FROM)
 │   │   │   ├── secrets.ts       (SSM parameter paths, IAM users for SES/fallbacks)
 │   │   │   ├── sso-device-access.ts (IAM Identity Center BedrockInvoke, DriveSync, ArchiveWrite)
-│   │   │   ├── config-bundle.ts (deterministic zip s3_assets.Asset + bundle SHA-256)
 │   │   │   ├── monitoring.ts    (alarms, SNS, DLM)
 │   │   │   └── budgets.ts
+│   │   └── props.ts             (typed stack props)
 │   ├── cdk.json
 │   ├── package.json
 │   └── tsconfig.json
-├── agent/                       ← Rust host agent workspace (vixygrey-agent, aarch64-musl)
-│   ├── Cargo.toml
-│   └── src/                     (bundle fetch, strict secrets render, host facts, metric put, notify)
-├── host/                        ← packaged as the config bundle
-│   ├── bootstrap.sh             (idempotent OS orchestration calling vixygrey-agent)
-│   ├── manifest/binaries.toml   (pinned ARM64 non-apt binaries + SHA-256: rustic, youki)
-│   ├── nftables/selfhost.nft.tmpl
-│   ├── sysctl/99-vixygrey-server.conf
-│   ├── ssh/sshd_config.d/10-vixygrey-server.conf
-│   ├── wireguard/wg0.conf.tmpl
-│   ├── quadlets/                (*.container, *.network)
-│   ├── config/
-│   │   ├── caddy/Caddyfile.tmpl *(or ferron/ferron.kdl.tmpl if PoC passes)*
-│   │   ├── blocky/config.yml.tmpl
-│   │   ├── rustic/vixygrey-server.toml.tmpl
-│   │   ├── ente/museum.yaml.tmpl
-│   │   ├── ntfy/server.yml.tmpl
-│   │   ├── stalwart/{config.json,plan.ndjson.tmpl}
-│   │   └── …
-│   ├── systemd/                 (backup.{service,timer}, notify-ntfy@.service, disk-check/cert-check/podman-prune)
-│   └── sbin/                    (backup-to-s3.sh, install-manifest-binaries.sh, disk-check.sh, cert-check.sh)
+├── .github/workflows/
+│   ├── ci.yml                   (privacy, commits, CDK, markdown)
+│   ├── nix.yml                  (nix fmt/statix/deadnix/flake check, ARM64 build, sign, S3 push, Selfhost-Switch)
+│   ├── ami.yml                  (manual-dispatch flake AMI build + VM Import + RegisterImage)
+│   └── flake-update.yml         (weekly scheduled flake.lock bump PR)
 ├── clients/
 │   ├── desktop/                 (endpoint reference, WireGuard profiles, Bedrock/Drive/Archive SSO policies, rclone crypt + bisync templates)
 │   └── mobile/                  (setup checklist: WireGuard, ntfy, Ente, Termux + secrets CLI + on-demand rclone drive)
 ├── scripts/
 │   ├── gen-wireguard.sh
 │   ├── seed-secrets.sh          (writes SSM SecureStrings)
-│   └── verify.sh                (DNS, TLS, port scan, mail auth checks)
+│   ├── check-privacy.sh
+│   └── verify.sh                (DNS, TLS, port scan, systemd-analyze security, mail auth checks)
 ├── specs/
 │   └── adr/                     (architecture decision records)
 └── docs/
     └── runbooks/
-        ├── deploy.md
+        ├── deploy.md            (first deploy: AMI → CDK → first Selfhost-Switch)
+        ├── rollback.md          (generation rollback via SSM)
+        ├── kernel-reboot.md     (scheduled kernel-diff reboot window)
+        ├── replace-instance.md  (AMI rebuild + deliberate instance replacement)
+        ├── cache-gc.md          (Nix S3 binary cache lifecycle & GC)
+        ├── crypt-key-escrow.md  (rclone crypt key custody & recovery)
+        ├── archive-restore.md   (Glacier Deep Archive restore)
+        ├── lost-device.md       (WG, deploy key, Identity Center / phone-drive revocation)
         ├── ses-production.md
-        ├── restore.md
+        ├── restore.md           (dual rustic/restic bare-metal restore)
         ├── upgrade-major.md
         └── rotate-secrets.md
 ```
 
-### Deliverables (revised from brief §6)
+### Deliverables
 
-1. CDK project: the constructs above, typed props, and a `cdk.json` with context for `HostedZone.fromLookup`.
-2. Quadlet units with ordering, fully-qualified stream-pinned images, capability drops, memory caps, and `AutoUpdate=registry` (no SELinux labels).
-3. App config templates: Caddyfile, Blocky, `museum.yaml`, ntfy `server.yml`, Stalwart (SES relay, TLS source, internal submission), and harness Bedrock profile examples.
-4. Runbooks: deploy sequence, SES production access, nmap audit, DNS/DKIM/DMARC verification, restore, major-upgrade, secret rotation.
-5. `verify.sh` covering the success criteria in §1.4.
+1. CDK project (`cdk/`): VPC, SG, EIP, 5 primary + 2 replica S3 buckets, Nix binary cache bucket, GitHub OIDC deploy & AMI roles, `Selfhost-Switch` SSM document, Route 53/SES, IAM Identity Center permission sets, alarms, and budgets.
+2. NixOS flake (`flake.nix`, `nix/`): declarative EC2 host, custom ARM64 AMI target, pinned `users.nix`, native `nftables`, WireGuard, tmpfs `selfhost-secrets.service`, systemd-sandboxed services, and `backup.nix`.
+3. CI workflows (`.github/workflows/`): Nix lint/check/build/sign/pull-deploy, manual AMI builder, weekly `flake.lock` updates, privacy/secret scanning, and CDK tests.
+4. Runbooks and `scripts/verify.sh` covering the success criteria in §1.4.
 
 ---
 
@@ -699,36 +701,29 @@ Levers: a 1-year Compute Savings Plan (roughly a third off compute), keeping pho
 
 - An AWS account with an Identity Center admin, plus `cdk bootstrap` for the target account/region.
 - An existing Route 53 public hosted zone for `<domain>`.
-- Node.js LTS, AWS CDK v2, AWS CLI v2, `wg`, `restic` (for local restore tests).
+- Node.js LTS, AWS CDK v2, AWS CLI v2, Nix (with flakes enabled), `wg`, `rclone`, `restic`.
 
-### 17.2 First deploy
+### 17.2 First deploy (`docs/runbooks/deploy.md`)
 
 ```
 1. scripts/gen-wireguard.sh            # server + peer keys into .secrets/
 2. scripts/seed-secrets.sh             # writes /vixygrey-server/* SecureStrings
-3. cd cdk && npx cdk deploy --all      # VPC, SG, EIP, buckets, role, A records, alarms, instance
-   UserData (constant loader, < 2 KB):
-     install official AWS CLI v2 ARM64 installer (PGP-verified) + jq + unzip
-     read /vixygrey-server/bundle/s3-uri from SSM, download & extract host bundle
-     /opt/vixygrey-server/host/bootstrap.sh
-4. bootstrap.sh:
-     packages (podman, wireguard, nftables, restic, sqlite3, chrony, unattended-upgrades)
-     sync Chrony to 169.254.169.123; cap journald (14d / 256M)
-     format/mount /srv by deterministic volume ID if empty; create 2 GiB swapfile
-     sysctl, sshd (disable ssh.socket, ListenAddress 10.8.0.1), isolated nftables table
-     render templates & secrets from SSM → /etc/vixygrey-server/
-     wg-quick@wg0 enable --now (or wg syncconf)
-     render & install Quadlets (incl. Forgejo private-IP drop-in) → quadlet -dryrun → start units
-     enable timers (backup, disk-check, cert-check, podman-prune); disable podman-auto-update
-5. Manual: one-time restic init, verify AWS AI Cost Budget, SES production access request,
+3. Trigger .github/workflows/ami.yml   # builds private ARM64 NixOS AMI from flake → record amiId in cdk/config.json
+4. cd cdk && npx cdk deploy --all      # VPC, SG, EIP, buckets, nix-cache, OIDC roles, Selfhost-Switch, DNS, alarms, EC2
+5. On boot:
+     custom NixOS AMI boots with virtualisation.amazon-init.enable = false
+     /srv EBS volume formatted once (label srv) if empty and mounted at /srv
+     selfhost-secrets.service fetches /vixygrey-server/* → tmpfs /run/secrets (0400)
+     wg0, native nftables, sshd (10.8.0.1:22), Blocky, Caddy, and enabled services start
+6. Manual: one-time rustic/restic init, verify AWS AI Cost Budget, SES production access request,
            Anthropic model access in Bedrock, EIP rDNS request (optional)
-6. App first-run: verify locked signups; create the private secrets repo, add per-device write deploy keys, protect default branch for all pushers
-7. scripts/verify.sh + mandatory go-live restore drill (T5.6)
+7. App first-run: verify locked signups; create the private secrets repo, add per-device write deploy keys, protect default branch for all pushers
+8. scripts/verify.sh + mandatory go-live restore, bisync & Deep Archive drills (T5.6)
 ```
 
-### 17.3 Config-only change
+### 17.3 Host configuration change
 
-Edit under `host/`, run `cdk deploy` (the asset hash changes), then trigger `bootstrap.sh` via SSM Run Command or over SSH on the VPN. No instance replacement.
+Edit under `nix/`, open a PR (`nix flake check`, `statix`, `deadnix`, `nix fmt` run in CI), and merge to `main`. `.github/workflows/nix.yml` builds the ARM64 closure, signs and pushes it to `<bucket-prefix>-nix-cache`, updates `/vixygrey-server/deploy/system-path`, and triggers `Selfhost-Switch` via SSM Run Command. No `cdk deploy` and no instance replacement.
 
 ### 17.4 Verification checklist
 
