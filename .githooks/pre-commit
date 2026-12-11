@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+
+# 1. Enforce repository privacy and placeholder rules on staged files
+"${REPO_ROOT}/scripts/check-privacy.sh" --staged
+
+# 2. Run gitleaks on staged changes if installed
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks protect --staged --no-banner --redact
+else
+  if [[ "${REQUIRE_GITLEAKS:-0}" == "1" ]]; then
+    echo "pre-commit: gitleaks is required (REQUIRE_GITLEAKS=1) but not installed." >&2
+    exit 1
+  fi
+  echo "pre-commit: warning: gitleaks not installed locally; install via 'brew install gitleaks' (CI will still enforce it)." >&2
+fi

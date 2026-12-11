@@ -94,7 +94,7 @@ Details: [`OVERVIEW.md §5, §8`](./OVERVIEW.md#5-network--access-model).
 - Targets: **RPO 24 h, RTO ≤ 2 h.** A restore drill runs quarterly.
 - WireGuard keys are restored, not regenerated, so clients reconnect without changes.
 
-Procedure: [`docs/runbooks/restore.md`](./docs/runbooks/restore.md) *(to be written)*.
+Procedure: `docs/runbooks/restore.md` *(to be written in Phase 5)*.
 
 ## Cost
 

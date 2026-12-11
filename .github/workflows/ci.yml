@@ -1,0 +1,191 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  security-and-privacy:
+    name: Secret Scan & Privacy Check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run repository privacy and placeholder check
+        run: bash scripts/check-privacy.sh
+
+  conventional-commits:
+    name: Conventional PR & Atomic Commit Lint
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout PR branch with history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate PR title and commit subjects
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          REGEX='^(feat|fix|sec|docs|refactor|test|build|ci|chore)(\([a-z0-9._-]+\))?!?: .+'
+
+          echo "Checking PR title: ${PR_TITLE}"
+          if ! [[ "${PR_TITLE}" =~ ${REGEX} ]]; then
+            echo "ERROR: PR title must follow Conventional Commits (<type>(<scope>): <summary>)." >&2
+            exit 1
+          fi
+
+          FAILED=0
+          while IFS= read -r line; do
+            sha="${line%% *}"
+            subj="${line#* }"
+            if ! [[ "${subj}" =~ ${REGEX} ]]; then
+              echo "ERROR: Commit ${sha} subject does not match Conventional Commits: ${subj}" >&2
+              FAILED=1
+            fi
+          done < <(git log --format='%h %s' "${BASE_SHA}..${HEAD_SHA}")
+
+          if [[ "${FAILED}" -ne 0 ]]; then
+            exit 1
+          fi
+          echo "All commit subjects and PR title are valid."
+
+  shell-and-host-validation:
+    name: Shell, nftables, Caddy & Podman Quadlet Lint
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install lint and validation tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck shfmt nftables podman gettext-base
+
+      - name: Lint and check formatting of shell scripts
+        run: |
+          set -euo pipefail
+          mapfile -t SH_FILES < <(git ls-files '*.sh' '.githooks/*')
+          if [[ "${#SH_FILES[@]}" -eq 0 ]]; then
+            echo "No shell scripts present yet."
+            exit 0
+          fi
+          shellcheck -x "${SH_FILES[@]}"
+          shfmt -d -i 2 -ci "${SH_FILES[@]}"
+
+      - name: Validate nftables ruleset syntax
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          NFT_FILES=(host/nftables/*.nft host/nftables/*.nft.tmpl)
+          if [[ "${#NFT_FILES[@]}" -eq 0 ]]; then
+            echo "No nftables files present yet."
+            exit 0
+          fi
+          mkdir -p /tmp/nft-check
+          for f in "${NFT_FILES[@]}"; do
+            out="/tmp/nft-check/$(basename "${f%.tmpl}")"
+            UPLINK_IFACE="ens5" envsubst '${UPLINK_IFACE}' < "${f}" > "${out}"
+            sudo nft -c -f "${out}"
+          done
+
+      - name: Validate Caddyfile via Podman
+        run: |
+          set -euo pipefail
+          if [[ ! -f host/config/caddy/Caddyfile && ! -f host/config/caddy/Caddyfile.tmpl ]]; then
+            echo "No Caddyfile present yet."
+            exit 0
+          fi
+          CADDY_SRC="host/config/caddy/Caddyfile"
+          [[ -f host/config/caddy/Caddyfile.tmpl ]] && CADDY_SRC="host/config/caddy/Caddyfile.tmpl"
+          mkdir -p /tmp/caddy-check
+          DOMAIN_NAME="example.com" envsubst '${DOMAIN_NAME}' < "${CADDY_SRC}" > /tmp/caddy-check/Caddyfile
+          podman run --rm \
+            -v /tmp/caddy-check/Caddyfile:/etc/caddy/Caddyfile:ro \
+            docker.io/library/caddy:2.11.9-alpine \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+
+      - name: Validate Podman Quadlets with quadlet -dryrun
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          QUADLETS=(host/quadlets/*.container host/quadlets/*.network host/quadlets/*.tmpl)
+          if [[ "${#QUADLETS[@]}" -eq 0 ]]; then
+            echo "No Quadlet units present yet."
+            exit 0
+          fi
+          TMP_DIR="/tmp/quadlet-check"
+          rm -rf "${TMP_DIR}" && mkdir -p "${TMP_DIR}"
+          for f in "${QUADLETS[@]}"; do
+            base="$(basename "${f%.tmpl}")"
+            DOMAIN_NAME="example.com" PRIVATE_IP="10.42.0.10" \
+              envsubst '${DOMAIN_NAME} ${PRIVATE_IP}' < "${f}" > "${TMP_DIR}/${base}"
+          done
+          QUADLET_UNIT_DIRS="${TMP_DIR}" /usr/libexec/podman/quadlet -dryrun
+
+  cdk-validate:
+    name: CDK Typecheck, Unit Tests & Synth
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check if cdk/ is scaffolded
+        id: has_cdk
+        run: |
+          if [[ -f cdk/package.json ]]; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "present=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Setup Node.js
+        if: steps.has_cdk.outputs.present == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: cdk/package-lock.json
+
+      - name: Install, typecheck, test, and synthesize CDK stacks
+        if: steps.has_cdk.outputs.present == 'true'
+        working-directory: cdk
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm test
+          npx cdk synth -c configFile=config.example.json
+
+  markdown-links:
+    name: Markdown Internal Link Check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check internal markdown links
+        uses: lycheeverse/lychee-action@v2
+        with:
+          args: --offline --no-progress --exclude-path 'cdk/node_modules' --exclude-path 'cdk/cdk.out' '**/*.md'
+          fail: true
