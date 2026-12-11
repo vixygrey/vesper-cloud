@@ -1,0 +1,80 @@
+# =============================================================================
+# Security, Privacy & Environment-Specific Configuration (NEVER COMMIT)
+# =============================================================================
+cdk/config.json
+cdk/cdk.context.json
+cdk.context.json
+*.local.json
+*.local.yml
+*.local.yaml
+*.local.toml
+
+# Local secret staging, keys, and rendered environment files
+.secrets/
+secrets/
+.env
+.env.*
+*.env
+!*.env.example
+!*.env.tmpl
+*.pem
+*.key
+*.priv
+*.pub
+*.crt
+*.p12
+*.pfx
+*restic*password*
+
+# Rendered client profiles (keep only .example and .tmpl files)
+clients/**/*.conf
+!clients/**/*.conf.example
+!clients/**/*.conf.tmpl
+clients/**/*.ini
+!clients/**/*.ini.example
+!clients/**/*.ini.tmpl
+
+# =============================================================================
+# AWS CDK, Node.js & TypeScript Build Artifacts
+# =============================================================================
+node_modules/
+cdk.out/
+cdk/cdk.out/
+dist/
+build/
+coverage/
+.nyc_output/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# Compiled TypeScript output alongside sources in cdk/
+cdk/bin/*.js
+cdk/bin/*.d.ts
+cdk/bin/*.js.map
+cdk/lib/**/*.js
+cdk/lib/**/*.d.ts
+cdk/lib/**/*.js.map
+cdk/test/**/*.js
+cdk/test/**/*.d.ts
+cdk/test/**/*.js.map
+
+# =============================================================================
+# OS, Editor & Temporary Files
+# =============================================================================
+.DS_Store
+.AppleDouble
+.LSOverride
+Thumbs.db
+*.swp
+*.swo
+*~
+*.log
+tmp/
+.tmp/
+.idea/
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
