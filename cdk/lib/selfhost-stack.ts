@@ -2,7 +2,6 @@ import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
 import { BudgetsConstruct } from './constructs/budgets';
 import { ComputeConstruct } from './constructs/compute';
-import { ConfigBundleConstruct } from './constructs/config-bundle';
 import { DnsMailConstruct } from './constructs/dns-mail';
 import { MonitoringConstruct } from './constructs/monitoring';
 import { NetworkingConstruct } from './constructs/networking';
@@ -13,7 +12,6 @@ import { SelfhostConfig } from './props';
 
 export interface SelfhostStackProps extends cdk.StackProps {
   readonly config: SelfhostConfig;
-  readonly hostDirPath?: string;
 }
 
 export class SelfhostStack extends cdk.Stack {
@@ -22,7 +20,6 @@ export class SelfhostStack extends cdk.Stack {
   public readonly dnsMail: DnsMailConstruct;
   public readonly secrets: SecretsConstruct;
   public readonly compute: ComputeConstruct;
-  public readonly configBundle: ConfigBundleConstruct;
   public readonly monitoring: MonitoringConstruct;
   public readonly budgets: BudgetsConstruct;
   public readonly ssoBedrock?: SsoBedrockConstruct;
@@ -50,21 +47,6 @@ export class SelfhostStack extends cdk.Stack {
       hostedZoneId: this.dnsMail.hostedZone.hostedZoneId,
       primaryBuckets: this.storage.primaryBuckets,
     });
-    this.configBundle = new ConfigBundleConstruct(this, 'ConfigBundle', {
-      config: props.config,
-      hostedZoneId: this.dnsMail.hostedZone.hostedZoneId,
-      srvVolumeId: this.compute.dataVolume.volumeId,
-      hostDirPath: props.hostDirPath,
-    });
-    this.configBundle.grantRead(this.compute.role);
-
-    // Guarantee SSM bundle URI, SHA-256, and host-env parameters exist before first-boot UserData runs.
-    this.compute.instance.node.addDependency(
-      this.configBundle.bundleUriParameter,
-      this.configBundle.bundleSha256Parameter,
-      this.configBundle.hostEnvParameter,
-    );
-
     this.monitoring = new MonitoringConstruct(this, 'Monitoring', {
       config: props.config,
       instanceId: this.compute.instance.ref,

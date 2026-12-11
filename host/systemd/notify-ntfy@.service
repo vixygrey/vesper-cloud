@@ -1,8 +1,0 @@
-[Unit]
-Description=Send high-priority ntfy alert when systemd unit %i fails
-After=network-online.target ntfy.service
-
-[Service]
-Type=oneshot
-EnvironmentFile=/etc/vixygrey-server/host.env
-ExecStart=/usr/local/bin/vixygrey-agent notify --priority high --title "Unit Failed: %i" --message "Systemd unit %i entered failed state on ${DOMAIN_NAME}."

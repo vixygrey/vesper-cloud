@@ -81,10 +81,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Install lint and validation tools
+      - name: Install lint tools
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq shellcheck shfmt nftables podman gettext-base
+          sudo apt-get install -y -qq shellcheck shfmt
 
       - name: Lint and check formatting of shell scripts
         run: |
@@ -96,56 +96,6 @@ jobs:
           fi
           shellcheck -x "${SH_FILES[@]}"
           shfmt -d -i 2 -ci "${SH_FILES[@]}"
-
-      - name: Validate nftables ruleset syntax
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          NFT_FILES=(host/nftables/*.nft host/nftables/*.nft.tmpl)
-          if [[ "${#NFT_FILES[@]}" -eq 0 ]]; then
-            echo "No nftables files present yet."
-            exit 0
-          fi
-          mkdir -p /tmp/nft-check
-          for f in "${NFT_FILES[@]}"; do
-            out="/tmp/nft-check/$(basename "${f%.tmpl}")"
-            UPLINK_IFACE="ens5" envsubst '${UPLINK_IFACE}' < "${f}" > "${out}"
-            sudo nft -c -f "${out}"
-          done
-
-      - name: Validate Caddyfile via Podman
-        run: |
-          set -euo pipefail
-          if [[ ! -f host/config/caddy/Caddyfile && ! -f host/config/caddy/Caddyfile.tmpl ]]; then
-            echo "No Caddyfile present yet."
-            exit 0
-          fi
-          CADDY_SRC="host/config/caddy/Caddyfile"
-          [[ -f host/config/caddy/Caddyfile.tmpl ]] && CADDY_SRC="host/config/caddy/Caddyfile.tmpl"
-          mkdir -p /tmp/caddy-check
-          DOMAIN_NAME="example.com" envsubst '${DOMAIN_NAME}' < "${CADDY_SRC}" > /tmp/caddy-check/Caddyfile
-          podman run --rm \
-            -v /tmp/caddy-check/Caddyfile:/etc/caddy/Caddyfile:ro \
-            docker.io/library/caddy:2.11.9-alpine \
-            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
-
-      - name: Validate Podman Quadlets with quadlet -dryrun
-        run: |
-          set -euo pipefail
-          shopt -s nullglob
-          QUADLETS=(host/quadlets/*.container host/quadlets/*.network host/quadlets/*.tmpl)
-          if [[ "${#QUADLETS[@]}" -eq 0 ]]; then
-            echo "No Quadlet units present yet."
-            exit 0
-          fi
-          TMP_DIR="/tmp/quadlet-check"
-          rm -rf "${TMP_DIR}" && mkdir -p "${TMP_DIR}"
-          for f in "${QUADLETS[@]}"; do
-            base="$(basename "${f%.tmpl}")"
-            DOMAIN_NAME="example.com" PRIVATE_IP="10.42.0.10" \
-              envsubst '${DOMAIN_NAME} ${PRIVATE_IP}' < "${f}" > "${TMP_DIR}/${base}"
-          done
-          QUADLET_UNIT_DIRS="${TMP_DIR}" /usr/libexec/podman/quadlet -dryrun
 
   cdk-validate:
     name: CDK Typecheck, Unit Tests & Synth

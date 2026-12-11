@@ -1,9 +1,4 @@
-import * as crypto from 'crypto';
-import * as fs from 'fs';
-import * as path from 'path';
 import { Match, Template } from 'aws-cdk-lib/assertions';
-import { buildDeterministicHostZip } from '../lib/constructs/config-bundle';
-import { SSM_CONFIG_PATHS } from '../lib/constructs/secrets';
 import { loadConfig, SelfhostConfig } from '../lib/props';
 import { SelfhostStack } from '../lib/selfhost-stack';
 import { createTestApp } from './test-helpers';
@@ -19,7 +14,7 @@ function synthWithOverrides(overrides: Partial<SelfhostConfig> = {}): Template {
   return Template.fromStack(stack);
 }
 
-describe('SecretsConstruct, ConfigBundleConstruct, and DnsMailConstruct', () => {
+describe('SecretsConstruct and DnsMailConstruct', () => {
   test('Phase 1 defaults create ses-smtp-relay IAM user only (no fallback users, no CFN access keys)', () => {
     const template = synthWithOverrides();
 
@@ -85,60 +80,6 @@ describe('SecretsConstruct, ConfigBundleConstruct, and DnsMailConstruct', () => 
             Action: Match.arrayWith(['s3:DeleteBucket', 's3:DeleteObjectVersion']),
           }),
         ]),
-      },
-    });
-  });
-
-  test('ConfigBundleConstruct publishes /vixygrey-server/bundle/s3-uri, deterministic /vixygrey-server/bundle/sha256, and /vixygrey-server/config/host-env SSM parameters', () => {
-    const app = createTestApp();
-    const config = loadConfig('config.example.json');
-    const stack = new SelfhostStack(app, 'VixygreyServerStack', {
-      env: { account: config.accountId, region: config.awsRegion },
-      config,
-    });
-    const template = Template.fromStack(stack);
-
-    template.hasResourceProperties('AWS::SSM::Parameter', {
-      Name: SSM_CONFIG_PATHS.bundleS3Uri,
-      Type: 'String',
-      Value: Match.stringLikeRegexp('^s3://.+\\.zip$'),
-    });
-
-    const actualZipSha256 = crypto
-      .createHash('sha256')
-      .update(fs.readFileSync(stack.configBundle.bundleZipPath))
-      .digest('hex');
-    expect(stack.configBundle.bundleSha256).toMatch(/^[a-f0-9]{64}$/);
-    expect(stack.configBundle.bundleSha256).toBe(actualZipSha256);
-
-    // Determinism check: packaging host/ twice yields byte-identical ZIP and SHA-256
-    const hostDir = path.resolve(__dirname, '../../host');
-    const first = buildDeterministicHostZip(hostDir);
-    const second = buildDeterministicHostZip(hostDir);
-    expect(first.sha256).toBe(second.sha256);
-    expect(first.sha256).toBe(stack.configBundle.bundleSha256);
-    expect(first.zipBuffer.equals(second.zipBuffer)).toBe(true);
-
-    template.hasResourceProperties('AWS::SSM::Parameter', {
-      Name: SSM_CONFIG_PATHS.bundleSha256,
-      Type: 'String',
-      Value: stack.configBundle.bundleSha256,
-    });
-
-    template.hasResourceProperties('AWS::SSM::Parameter', {
-      Name: SSM_CONFIG_PATHS.hostEnv,
-      Type: 'String',
-      Value: {
-        'Fn::Join': [
-          '',
-          [
-            Match.stringLikeRegexp(
-              'DOMAIN_NAME=example\\.com[\\s\\S]*BUCKET_PREFIX=vg-000000[\\s\\S]*HOSTED_ZONE_ID=Z00000000000000000000[\\s\\S]*SERVICE_HOSTNAMES=mail,git,files,photos,photos-api,albums,ntfy,rss,links,autoconfig[\\s\\S]*SRV_VOLUME_ID=$',
-            ),
-            { Ref: Match.stringLikeRegexp('^ComputeSrvDataVolume') },
-            '\n',
-          ],
-        ],
       },
     });
   });
