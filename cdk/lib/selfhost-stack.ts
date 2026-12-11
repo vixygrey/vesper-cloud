@@ -1,10 +1,13 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
+import { BudgetsConstruct } from './constructs/budgets';
 import { ComputeConstruct } from './constructs/compute';
 import { ConfigBundleConstruct } from './constructs/config-bundle';
 import { DnsMailConstruct } from './constructs/dns-mail';
+import { MonitoringConstruct } from './constructs/monitoring';
 import { NetworkingConstruct } from './constructs/networking';
 import { SecretsConstruct } from './constructs/secrets';
+import { SsoBedrockConstruct } from './constructs/sso-bedrock';
 import { StorageConstruct } from './constructs/storage';
 import { SelfhostConfig } from './props';
 
@@ -20,6 +23,9 @@ export class SelfhostStack extends cdk.Stack {
   public readonly secrets: SecretsConstruct;
   public readonly compute: ComputeConstruct;
   public readonly configBundle: ConfigBundleConstruct;
+  public readonly monitoring: MonitoringConstruct;
+  public readonly budgets: BudgetsConstruct;
+  public readonly ssoBedrock?: SsoBedrockConstruct;
 
   constructor(scope: Construct, id: string, props: SelfhostStackProps) {
     super(scope, id, props);
@@ -58,6 +64,22 @@ export class SelfhostStack extends cdk.Stack {
       this.configBundle.hostEnvParameter,
     );
 
+    this.monitoring = new MonitoringConstruct(this, 'Monitoring', {
+      config: props.config,
+      instanceId: this.compute.instance.ref,
+    });
+    this.budgets = new BudgetsConstruct(this, 'Budgets', {
+      config: props.config,
+      alertTopicArn: this.monitoring.alertTopic.topicArn,
+    });
+
+    if (props.config.ssoInstanceArn) {
+      this.ssoBedrock = new SsoBedrockConstruct(this, 'SsoBedrock', {
+        config: props.config,
+        ssoInstanceArn: props.config.ssoInstanceArn,
+      });
+    }
+
     new cdk.CfnOutput(this, 'ElasticIpAddress', {
       value: this.networking.eip.ref,
       description: 'Retained Elastic IP address for vixygrey-server',
@@ -69,6 +91,10 @@ export class SelfhostStack extends cdk.Stack {
     new cdk.CfnOutput(this, 'SrvDataVolumeId', {
       value: this.compute.dataVolume.volumeId,
       description: 'Retained 40 GB gp3 /srv data volume ID',
+    });
+    new cdk.CfnOutput(this, 'AlertTopicArn', {
+      value: this.monitoring.alertTopic.topicArn,
+      description: 'SNS topic ARN for CloudWatch and AWS Budgets alerts',
     });
   }
 }
