@@ -1,6 +1,3 @@
-import * as fs from 'fs';
-import * as os from 'os';
-import * as path from 'path';
 import { Match, Template } from 'aws-cdk-lib/assertions';
 import {
   AGENT_BINARY_PATH,
@@ -95,7 +92,7 @@ describe('ComputeConstruct', () => {
     });
   });
 
-  test('UserData is under 2 KB, installs zero AWS CLI, verifies vixygrey-agent SHA-256 via IMDSv2 tags, and stays constant across host/ and agent tag edits', () => {
+  test('UserData is under 2 KB, installs zero AWS CLI, verifies vixygrey-agent SHA-256 via IMDSv2 tags, and stays constant across agent tag edits', () => {
     expect(Buffer.byteLength(CONSTANT_USER_DATA_SCRIPT, 'utf8')).toBeLessThan(2048);
     expect(CONSTANT_USER_DATA_SCRIPT).not.toContain('awscli');
     expect(CONSTANT_USER_DATA_SCRIPT).not.toMatch(/\baws\s+(ssm|s3)\b/);
@@ -103,58 +100,30 @@ describe('ComputeConstruct', () => {
     expect(CONSTANT_USER_DATA_SCRIPT).toContain(`tags/instance/${AGENT_SHA256_TAG_KEY}`);
     expect(CONSTANT_USER_DATA_SCRIPT).toContain('sha256sum');
     expect(CONSTANT_USER_DATA_SCRIPT).toContain(AGENT_BINARY_PATH);
-    expect(CONSTANT_USER_DATA_SCRIPT).toContain('bundle fetch');
 
-    // Prove changing host/ bundle content changes ONLY SSM bundle parameters and never changes LaunchTemplate or EC2::Instance
-    const dirA = fs.mkdtempSync(path.join(os.tmpdir(), 'vixygrey-bundle-a-'));
-    const dirB = fs.mkdtempSync(path.join(os.tmpdir(), 'vixygrey-bundle-b-'));
-    try {
-      fs.writeFileSync(path.join(dirA, 'bootstrap.sh'), '#!/usr/bin/env bash\necho v1\n');
-      fs.writeFileSync(path.join(dirB, 'bootstrap.sh'), '#!/usr/bin/env bash\necho v2-edited\n');
+    // Updating agentUrl / agentSha256 updates only Instance tags, keeping LaunchTemplate constant
+    const config = loadConfig('config.example.json');
+    const appBase = createTestApp();
+    const stackBase = new SelfhostStack(appBase, 'VixygreyServerStack', {
+      env: { account: config.accountId, region: config.awsRegion },
+      config,
+    });
+    const tplBase = Template.fromStack(stackBase);
 
-      const config = loadConfig('config.example.json');
-      const synthWithHostDir = (hostDirPath: string) => {
-        const app = createTestApp();
-        const stack = new SelfhostStack(app, 'VixygreyServerStack', {
-          env: { account: config.accountId, region: config.awsRegion },
-          config,
-          hostDirPath,
-        });
-        return {
-          tpl: Template.fromStack(stack),
-          hash: stack.configBundle.bundleSha256,
-        };
-      };
-
-      const resA = synthWithHostDir(dirA);
-      const resB = synthWithHostDir(dirB);
-      expect(resA.hash).not.toBe(resB.hash);
-      expect(resA.tpl.findResources('AWS::EC2::LaunchTemplate')).toEqual(
-        resB.tpl.findResources('AWS::EC2::LaunchTemplate'),
-      );
-      expect(resA.tpl.findResources('AWS::EC2::Instance')).toEqual(
-        resB.tpl.findResources('AWS::EC2::Instance'),
-      );
-
-      // Updating agentUrl / agentSha256 updates only Instance tags, keeping LaunchTemplate constant
-      const appUpdated = createTestApp();
-      const stackUpdated = new SelfhostStack(appUpdated, 'VixygreyServerStack', {
-        env: { account: config.accountId, region: config.awsRegion },
-        config: {
-          ...config,
-          agentUrl: 'https://github.com/vixygrey/vixygrey-server-setup/releases/download/agent-v0.2.0/vixygrey-agent-aarch64-unknown-linux-musl',
-          agentSha256: '1'.repeat(64),
-        },
-        hostDirPath: dirA,
-      });
-      const tplUpdated = Template.fromStack(stackUpdated);
-      expect(tplUpdated.findResources('AWS::EC2::LaunchTemplate')).toEqual(
-        resA.tpl.findResources('AWS::EC2::LaunchTemplate'),
-      );
-    } finally {
-      fs.rmSync(dirA, { recursive: true, force: true });
-      fs.rmSync(dirB, { recursive: true, force: true });
-    }
+    const appUpdated = createTestApp();
+    const stackUpdated = new SelfhostStack(appUpdated, 'VixygreyServerStack', {
+      env: { account: config.accountId, region: config.awsRegion },
+      config: {
+        ...config,
+        agentUrl:
+          'https://github.com/vixygrey/vixygrey-server-setup/releases/download/agent-v0.2.0/vixygrey-agent-aarch64-unknown-linux-musl',
+        agentSha256: '1'.repeat(64),
+      },
+    });
+    const tplUpdated = Template.fromStack(stackUpdated);
+    expect(tplUpdated.findResources('AWS::EC2::LaunchTemplate')).toEqual(
+      tplBase.findResources('AWS::EC2::LaunchTemplate'),
+    );
   });
 
   test('EC2-VixygreyServer-Role has explicit S3 version-purge Deny, dual-ARN SSM grant, Route 53 ACME DNS-01, zero Bedrock, and zero replica bucket access', () => {
