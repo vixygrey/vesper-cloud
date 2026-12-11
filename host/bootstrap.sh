@@ -142,9 +142,9 @@ mkdir -p \
   /srv/stalwart/etc /srv/stalwart/data \
   /srv/sftpgo \
   /srv/ente/postgres \
-  /srv/freshrss \
+  /srv/freshrss/data /srv/freshrss/extensions \
   /srv/linkding \
-  /srv/syncthing \
+  /srv/syncthing/config /srv/syncthing/folders \
   /srv/_dumps/stalwart
 
 mkdir -p \
@@ -167,6 +167,9 @@ if [[ -f "${SCRIPT_DIR}/config/restic/excludes" ]]; then
 fi
 if [[ -f "${SCRIPT_DIR}/config/stalwart/config.json" && ! -f /srv/stalwart/etc/config.json ]]; then
   install -m 0640 -o 2000 -g 2000 "${SCRIPT_DIR}/config/stalwart/config.json" /srv/stalwart/etc/config.json
+fi
+if [[ -f "${SECRETS_DIR}/syncthing-config.xml" && ! -f /srv/syncthing/config/config.xml ]]; then
+  install -m 0600 -o 1000 -g 1000 "${SECRETS_DIR}/syncthing-config.xml" /srv/syncthing/config/config.xml
 fi
 
 # ---------------------------------------------------------------------------

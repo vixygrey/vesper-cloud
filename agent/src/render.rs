@@ -158,6 +158,7 @@ pub fn render_all(
         ("STALWART_ACME_SECRET_KEY", "stalwart/acme_secret_key"),
         ("SFTPGO_ADMIN_PASSWORD", "sftpgo/admin_password"),
         ("SFTPGO_SMTP_PASSWORD", "sftpgo/smtp_password"),
+        ("FRESHRSS_ADMIN_PASSWORD", "freshrss/admin_password"),
         ("LINKDING_SUPERUSER_PASSWORD", "linkding/superuser_password"),
         (
             "SYNCTHING_GUI_PASSWORD_BCRYPT",
@@ -247,6 +248,14 @@ pub fn render_all(
         );
         write_atomic(&secrets_dir.join("sftpgo.env"), body.as_bytes(), 0o600)?;
     }
+    if !vars["FRESHRSS_ADMIN_PASSWORD"].is_empty() {
+        let pw = vars["FRESHRSS_ADMIN_PASSWORD"].expose_secret();
+        let body = format!(
+            "FRESHRSS_INSTALL=--api_enabled --base_url https://rss.{domain} --db-type sqlite --default_user admin\n\
+             FRESHRSS_USER=--user admin --password {pw} --api_password {pw}\n"
+        );
+        write_atomic(&secrets_dir.join("freshrss.env"), body.as_bytes(), 0o600)?;
+    }
 
     if !vars["LINKDING_SUPERUSER_PASSWORD"].is_empty() {
         let body = format!(
@@ -255,7 +264,6 @@ pub fn render_all(
         );
         write_atomic(&secrets_dir.join("linkding.env"), body.as_bytes(), 0o600)?;
     }
-
     if !vars["ENTE_DB_PASSWORD"].is_empty() {
         let body = format!(
             "POSTGRES_PASSWORD={}\n",
@@ -326,6 +334,12 @@ pub fn render_all(
             dest_rel: "etc/rustic/vixygrey-server.toml",
             mode: 0o644,
             allowlist: &["BUCKET_PREFIX", "AWS_REGION"],
+        },
+        TemplateSpec {
+            src_rel: "config/syncthing/config.xml.tmpl",
+            dest_rel: "etc/vixygrey-server/secrets/syncthing-config.xml",
+            mode: 0o600,
+            allowlist: &["SYNCTHING_GUI_PASSWORD_BCRYPT"],
         },
         TemplateSpec {
             src_rel: "config/ente/museum.yaml.tmpl",
@@ -482,6 +496,12 @@ mod tests {
             ("stalwart/acme_access_key", "example-acme-access-key"),
             ("sftpgo/admin_password", "sftpgo-admin"),
             ("sftpgo/smtp_password", "sftpgo-smtp"),
+            ("freshrss/admin_password", "freshrss-admin"),
+            ("linkding/superuser_password", "linkding-admin"),
+            (
+                "syncthing/gui_password_bcrypt",
+                "$2a$10$ccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            ),
             ("ente/smtp_password", "ente-smtp"),
         ] {
             ssm.insert(format!("/vixygrey-server/{suffix}"), SecretString::new(val));
@@ -528,5 +548,29 @@ mod tests {
         assert!(rustic_cfg.contains("region = \"us-west-2\""));
         assert!(rustic_cfg.contains("endpoint = \"https://s3.us-west-2.amazonaws.com\""));
         assert!(!rustic_cfg.contains("${"));
+
+        let freshrss_env = sys_root
+            .path()
+            .join("etc/vixygrey-server/secrets/freshrss.env");
+        assert_eq!(
+            fs::metadata(&freshrss_env).expect("meta").mode() & 0o777,
+            0o600
+        );
+        let freshrss_body = fs::read_to_string(&freshrss_env).expect("freshrss.env");
+        assert!(freshrss_body.contains("https://rss.example.com"));
+
+        let syncthing_cfg = sys_root
+            .path()
+            .join("etc/vixygrey-server/secrets/syncthing-config.xml");
+        assert_eq!(
+            fs::metadata(&syncthing_cfg).expect("meta").mode() & 0o777,
+            0o600
+        );
+        let syncthing_body = fs::read_to_string(&syncthing_cfg).expect("syncthing config");
+        assert!(
+            syncthing_body.contains("$2a$10$ccccccccccccccccccccccccccccccccccccccccccccccccccccc")
+        );
+        assert!(syncthing_body.contains("<globalAnnounceEnabled>false</globalAnnounceEnabled>"));
+        assert!(!syncthing_body.contains("${"));
     }
 }

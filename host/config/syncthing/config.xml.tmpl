@@ -1,0 +1,34 @@
+<!-- Initial Syncthing 2.x configuration seed (FR-SVC-007, SDS §4.7). -->
+<!-- Rendered by vixygrey-agent to /etc/vixygrey-server/secrets/syncthing-config.xml (0600) -->
+<!-- and copied once to /srv/syncthing/config/config.xml by bootstrap.sh when absent so -->
+<!-- Syncthing can persist its generated device ID, API key, and paired WireGuard peers. -->
+<configuration version="52">
+    <gui enabled="true" tls="false" sendBasicAuthPrompt="false">
+        <address>0.0.0.0:8384</address>
+        <user>admin</user>
+        <password>${SYNCTHING_GUI_PASSWORD_BCRYPT}</password>
+        <metricsWithoutAuth>false</metricsWithoutAuth>
+        <apikey></apikey>
+        <theme>dark</theme>
+    </gui>
+    <options>
+        <listenAddress>tcp://0.0.0.0:22000</listenAddress>
+        <globalAnnounceEnabled>false</globalAnnounceEnabled>
+        <localAnnounceEnabled>false</localAnnounceEnabled>
+        <relaysEnabled>false</relaysEnabled>
+        <natEnabled>false</natEnabled>
+        <urAccepted>-1</urAccepted>
+        <urSeen>3</urSeen>
+        <crashReportingEnabled>false</crashReportingEnabled>
+        <autoUpgradeIntervalH>0</autoUpgradeIntervalH>
+        <stunKeepaliveSeconds>0</stunKeepaliveSeconds>
+    </options>
+    <defaults>
+        <folder id="" label="" path="/var/syncthing/folders" type="sendreceive" rescanIntervalS="3600" fsWatcherEnabled="true" fsWatcherDelayS="10">
+            <minDiskFree unit="%">5</minDiskFree>
+        </folder>
+        <device id="" compression="metadata" introducer="false">
+            <address>dynamic</address>
+        </device>
+    </defaults>
+</configuration>
