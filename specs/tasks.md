@@ -189,7 +189,7 @@ flowchart LR
 
 ## Phase 2.5: Rust Tooling Adoption and Gated Proxy PoC (`ADR-0018`)
 
-- [ ] **T2.5.1: Implement Non-Apt Binary Supply-Chain Manifest, Fail-Closed Installer, and Renovate Tracking** (`#39`)
+- [x] **T2.5.1: Implement Non-Apt Binary Supply-Chain Manifest, Fail-Closed Installer, and Renovate Tracking** (`#39`)
   - **Files:** `host/manifest/binaries.toml`, `host/sbin/install-manifest-binaries.sh`, `renovate.json`
   - **Traces:** `NFR-SEC-005`; SDS §3.5; ADR-0018
   - **Work:**
