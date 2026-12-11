@@ -54,7 +54,7 @@ flowchart LR
     - Create `renovate.json` with a custom `regex` manager matching Podman Quadlet `Image=...` lines in `host/quadlets/*.container`, plus `npm` (`cdk/package.json`) and `github-actions`, enforcing `pinDigests: true` and conventional commit titles (`chore(deps): ...`).
   - **Verification:** Run `.githooks/pre-commit` against staged files and validate `renovate.json` JSON syntax.
 
-- [ ] **T0.5.3: Scaffold NixOS Flake (`yozakura`), Dracula-Sakura Palette Input, Home Manager Admin Shell, and Nix CI (`ADR-0020`, `ADR-0021`)**
+- [ ] **T0.5.3: Scaffold NixOS Flake (`yozakura`), Dracula-Sakura Palette Input, Home Manager Admin Shell, and Nix CI (`ADR-0020`, `ADR-0021`)** (`#55`)
   - **Files:** `flake.nix`, `flake.lock`, `nix/hosts/server/{default,hardware-ec2,users,firewall,wireguard,secrets,theme}.nix`, `nix/lib/{hardening,hostnames}.nix`, `.github/workflows/nix.yml`, `.github/workflows/flake-update.yml`
   - **Traces:** `FR-HOST-001`, `FR-HOST-002`, `FR-NET-002`, `FR-THEME-001`, `NFR-SEC-005`, `NFR-SEC-007`, `NFR-SEC-008`; SDS §3.1-§3.3, §4.10; ADR-0020, ADR-0021
   - **Work:**
@@ -63,7 +63,7 @@ flowchart LR
     - Add `.github/workflows/nix.yml` (`nix fmt -- --check`, `statix check`, `deadnix`, `nix flake check`, ARM64 `toplevel` build, signing into `${bucketPrefix}-nix-cache`, SSM `/vixygrey-server/deploy/system-path` update, and `Selfhost-Switch` on `main`) and weekly `flake-update.yml`.
   - **Verification:** All Nix linters and `nix flake check` pass in CI; zero hard-coded hex colors in `nix/`; zero secrets appear in evaluated store derivations.
 
-- [ ] **T0.5.4: Implement CDK `NixCacheConstruct`, `DeployConstruct`, Custom AMI Workflow, and Rollback Verification (`ADR-0020`)**
+- [ ] **T0.5.4: Implement CDK `NixCacheConstruct`, `DeployConstruct`, Custom AMI Workflow, and Rollback Verification (`ADR-0020`)** (`#56`)
   - **Files:** `cdk/lib/constructs/{nix-cache,deploy,compute}.ts`, `cdk/lib/props.ts`, `cdk/config.example.json`, `cdk/lib/selfhost-stack.ts`, `cdk/test/*.test.ts`, `.github/workflows/ami.yml`
   - **Traces:** `FR-INFRA-004`, `FR-HOST-001`, `FR-HOST-002`, `FR-HOST-003`, `NFR-SEC-002`; SDS §2.6, §2.7, §2.12; ADR-0020
   - **Work:**
@@ -255,7 +255,7 @@ flowchart LR
 
 ## Phase 3.5: CDK Alignment, `rclone crypt`, `yozakura` Binary, and Native NixOS Services Cutover (`ADR-0019`, `ADR-0020`, `ADR-0021`)
 
-- [ ] **T3.5.1: Align CDK Stacks for 6-Port Public Edge, Public-Only DNS, Route 53 Health Checks, Drive/Archive Buckets, and Digest IAM (`ADR-0019`, `ADR-0021`)**
+- [ ] **T3.5.1: Align CDK Stacks for 6-Port Public Edge, Public-Only DNS, Route 53 Health Checks, Drive/Archive Buckets, and Digest IAM (`ADR-0019`, `ADR-0021`)** (`#57`)
   - **Files:** `cdk/lib/props.ts`, `cdk/config.example.json`, `cdk/lib/replica-stack.ts`, `cdk/lib/constructs/{networking,storage,compute,secrets,dns-mail,monitoring}.ts`, `cdk/test/*.test.ts`
   - **Traces:** `FR-INFRA-003`, `FR-STORAGE-001..005`, `FR-NET-003`, `FR-OPS-001`, `FR-OPS-002`, `NFR-SEC-002`, `NFR-OPS-002`; SDS §2.1, §2.3, §2.4, §2.7-§2.9; ADR-0012, ADR-0019, ADR-0021
   - **Work:**
@@ -266,7 +266,7 @@ flowchart LR
     - Prefix CloudWatch alarms with `yozakura-*` and add the 3 Route 53 public endpoint health checks + SNS alarms (`mail.` HTTPS `/.well-known/jmap`, `mail.:25` TCP, `ntfy.` HTTPS `/v1/health`).
   - **Verification:** `cd cdk && npm test && npx cdk synth -c configFile=config.example.json` passes with assertions for 6 SG rules, public-only A records, Object Lock, CRR, zero EC2 drive/archive access, digest IAM, and all 3 Route 53 health checks.
 
-- [ ] **T3.5.2: Provision IAM Identity Center `DriveSync` and `ArchiveWrite` Permission Sets (and Optional `phone-drive` Fallback)**
+- [ ] **T3.5.2: Provision IAM Identity Center `DriveSync` and `ArchiveWrite` Permission Sets (and Optional `phone-drive` Fallback)** (`#58`)
   - **Files:** `cdk/lib/constructs/sso-device-access.ts`, `cdk/lib/constructs/secrets.ts`, `cdk/lib/props.ts`, `cdk/test/*.test.ts`, `clients/desktop/{drive-sync,archive-write}-permission-set.json`
   - **Traces:** `NFR-SEC-006`; SDS §2.5, §2.11, §5.4; ADR-0004, ADR-0019
   - **Work:**
@@ -275,7 +275,7 @@ flowchart LR
     - Add optional `createPhoneDriveIamUser` flag (`default: false`) provisioning `vixygrey-server-phone-drive` scoped strictly to `DriveSync` as the documented mobile fallback exception.
   - **Verification:** CDK Jest assertions verify exact Allow/Deny statements on `DriveSync`, `ArchiveWrite`, and optional `phone-drive`, and zero access to replica buckets.
 
-- [ ] **T3.5.3: Author `rclone crypt` Client Templates, Desktop `bisync` Timer, and Escrow / Archive Restore Runbooks**
+- [ ] **T3.5.3: Author `rclone crypt` Client Templates, Desktop `bisync` Timer, and Escrow / Archive Restore Runbooks** (`#59`)
   - **Files:** `clients/desktop/rclone.conf.example`, `clients/desktop/rclone-bisync.{service,timer}.example`, `clients/mobile/termux-rclone.md`, `docs/runbooks/{crypt-key-escrow,rclone-sync,archive-restore}.md`
   - **Traces:** `FR-CLIENT-001`, `NFR-SEC-006`; SDS §4.11; ADR-0013, ADR-0019, ADR-0021
   - **Work:**
@@ -284,7 +284,7 @@ flowchart LR
     - Author runbooks for crypt + **Atuin** + `rustic`/`restic` offline key escrow (`crypt-key-escrow.md`), initial `--resync` (`rclone-sync.md`), and Deep Archive upload & `rclone backend restore` (`archive-restore.md`).
   - **Verification:** `scripts/check-privacy.sh` and markdown link check green; manual dry-run validation of example configs.
 
-- [ ] **T3.5.4: Refactor Rust Host Crate (`agent/`) to `yozakura` (`secrets`, `digest`, `motd`) and Package in Nix (`ADR-0021`)**
+- [ ] **T3.5.4: Refactor Rust Host Crate (`agent/`) to `yozakura` (`secrets`, `digest`, `motd`) and Package in Nix (`ADR-0021`)** (`#60`)
   - **Files:** `agent/Cargo.toml`, `agent/Cargo.lock`, `agent/src/**`, `nix/pkgs/yozakura.nix`, `nix/hosts/server/digest.nix`, `.github/workflows/ci.yml`
   - **Traces:** `FR-OPS-001`, `FR-THEME-001`, `NFR-SEC-005`, `NFR-SEC-008`; SDS §3.3, §3.4, §5.2; ADR-0018, ADR-0020, ADR-0021
   - **Work:**
@@ -292,7 +292,7 @@ flowchart LR
     - Wire `yozakura` into `selfhost-secrets.service`, `yozakura-digest.timer`, and SSH interactive login (`10.8.0.1:2222`).
   - **Verification:** `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo deny check`, `cargo audit`, and `nix build .#yozakura` pass with zero OpenSSL deps.
 
-- [ ] **T3.5.5: Implement Native NixOS Core Plane (`blocky`, `caddy` Wildcard DNS-01, `soft-serve` + Hooks, `ntfy` + `agents`, `stalwart` 1.x + VTODO, `backup.nix`) and Retire Legacy `host/` (`ADR-0020`, `ADR-0021`)**
+- [ ] **T3.5.5: Implement Native NixOS Core Plane (`blocky`, `caddy` Wildcard DNS-01, `soft-serve` + Hooks, `ntfy` + `agents`, `stalwart` 1.x + VTODO, `backup.nix`) and Retire Legacy `host/` (`ADR-0020`, `ADR-0021`)** (`#61`)
   - **Files:** `nix/hosts/server/services/{blocky,caddy,soft-serve,ntfy,stalwart}.nix`, `nix/hosts/server/backup.nix`, `nix/pkgs/stalwart.nix`, `scripts/seed-secrets.sh`, `scripts/gen-wireguard.sh`, removal of legacy `host/` Ubuntu files & `.github/workflows/ci.yml` Quadlet steps
   - **Traces:** `FR-NET-003`, `FR-NET-004`, `FR-SVC-001`, `FR-SVC-002`, `FR-SVC-005`, `FR-THEME-001`, `NFR-SEC-003`, `NFR-SEC-007`, `NFR-BKP-001`; SDS §4.1-§4.6, §4.10, §5.1; ADR-0018, ADR-0020, ADR-0021
   - **Work:**
@@ -305,7 +305,7 @@ flowchart LR
     - Update `scripts/seed-secrets.sh` and `scripts/gen-wireguard.sh` for the `ADR-0021` SSM schema and `yozakura` peer comments, and remove superseded Ubuntu `host/` scripts/Quadlets once replaced.
   - **Verification:** `nix flake check`, CI `soft-serve` `pre-receive` hook test, CI `caddy validate`, `systemd-analyze security <= 4.0`, and Phase 1-2 acceptance checks pass.
 
-- [ ] **T3.5.6: Implement Native NixOS Shared PostgreSQL (`postgresql_16`), Miniflux (`rss.`), and Atuin (`atuin.`) (`ADR-0020`, `ADR-0021`)**
+- [ ] **T3.5.6: Implement Native NixOS Shared PostgreSQL (`postgresql_16`), Miniflux (`rss.`), and Atuin (`atuin.`) (`ADR-0020`, `ADR-0021`)** (`#62`)
   - **Files:** `nix/hosts/server/services/{postgresql,miniflux,atuin}.nix`
   - **Traces:** `FR-SVC-006`, `FR-SVC-009`, `FR-THEME-001`, `NFR-SEC-007`, `NFR-BKP-001`; SDS §4.7-§4.10; ADR-0020, ADR-0021
   - **Work:**
@@ -385,7 +385,7 @@ flowchart LR
     - Execute `docs/runbooks/git-migration.md` migrating Obsidian vault and `chezmoi` dotfiles off GitHub onto `soft-serve`.
   - **Verification:** Recorded drill duration <= 2 h for both backup tools, `scripts/verify.sh` green on restored host, and verified bisync + Deep Archive restore + Git migration output.
 
-- [ ] **T5.7: Execute 7-Day Memory Sizing Measurement (`t4g.medium` vs `t4g.small` Option) & Record `ADR-0021` `## Outcome`**
+- [ ] **T5.7: Execute 7-Day Memory Sizing Measurement (`t4g.medium` vs `t4g.small` Option) & Record `ADR-0021` `## Outcome`** (`#63`)
   - **Files:** `specs/adr/0021-services-vpn-only-and-theme.md`
   - **Traces:** `NFR-RES-001`, `FR-STORAGE-002`, `FR-SVC-001`, `FR-SVC-002`; SDS §4.1; ADR-0021
   - **Work:**
