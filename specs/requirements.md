@@ -1,7 +1,7 @@
 # System Requirements Specification (SRS)
 
 - **Project:** `vixygrey-server`
-- **Status:** Baseline (Rev 3 + Design Review Remediation)
+- **Status:** Baseline (Rev 3 + Design Review Remediation + ADR-0018 Rust Tooling)
 - **Target Region:** `us-west-2` (primary), `us-east-2` (photo replica)
 - **Precedence:** Normative for acceptance criteria (see [`AGENTS.md`](../AGENTS.md) §5)
 - **References:** [`specs/design.md`](./design.md), [`specs/adr/README.md`](./adr/README.md), [`OVERVIEW.md`](../OVERVIEW.md)
@@ -84,15 +84,15 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - A container attached to `selfhosted.network` obtains temporary AWS credentials from IMDSv2 (`hop limit = 2`).
   - `/srv` is mounted by deterministic volume ID and persists across deliberate instance replacement.
 
-#### `FR-INFRA-005`: Constant UserData Loader, PGP-Verified AWS CLI v2, and Non-Replacing Config Deploys
+#### `FR-INFRA-005`: Constant UserData Loader, Rust Host Agent Delivery, and Non-Replacing Config Deploys
 - **Priority:** Must
-- **References:** SDS §2.6, §2.7, §3.1
-- **Description:** `ConfigBundleConstruct` must package the `host/` directory as a CDK S3 asset (`s3_assets.Asset`) and publish its S3 URI (`s3://<bucket>/<key>`) to a non-secret SSM `String` parameter `/vixygrey-server/bundle/s3-uri`. EC2 UserData must remain constant across `host/` edits (so config-only `cdk deploy` never triggers launch-template/instance replacement), stay under 2 KB, install the official AWS CLI v2 ARM64 installer after verifying its PGP signature against AWS's published public key, read `/vixygrey-server/bundle/s3-uri`, download and extract the bundle to `/opt/vixygrey-server/host`, and invoke `bootstrap.sh`. Subsequent config deploys must invoke `bootstrap.sh` via SSM Run Command (or operator trigger) without replacing the instance.
+- **References:** SDS §2.6, §2.7, §3.1, §3.4; ADR-0018
+- **Description:** `ConfigBundleConstruct` must package the `host/` directory as a CDK S3 asset (`s3_assets.Asset`) and publish both its S3 URI (`s3://<bucket>/<key>`) to `/vixygrey-server/bundle/s3-uri` and its SHA-256 checksum to `/vixygrey-server/bundle/sha256` (non-secret SSM `String` parameters). `ComputeConstruct` must enable EC2 instance metadata tags (`instanceMetadataTags: 'enabled'`) on the LaunchTemplate and attach instance tags `VixygreyAgentUrl` and `VixygreyAgentSha256` pointing to the pinned `aarch64-unknown-linux-musl` GitHub release of `vixygrey-agent`. EC2 UserData must remain constant across `host/` edits and agent version bumps (so config-only `cdk deploy` never replaces the instance), stay under 2 KB, install **no AWS CLI**, read `VixygreyAgentUrl` and `VixygreyAgentSha256` via IMDSv2, download and verify the `vixygrey-agent` SHA-256 checksum (failing closed on mismatch), run `vixygrey-agent bundle fetch` to download/verify/extract the bundle to `/opt/vixygrey-server/host`, and invoke `bootstrap.sh`. Subsequent config deploys must invoke `vixygrey-agent bundle fetch` and `bootstrap.sh` via SSM Run Command without replacing the instance.
 - **Acceptance Criteria:**
-  - Modifying files under `host/` and running `cdk diff` shows zero changes to `AWS::EC2::LaunchTemplate` or `AWS::EC2::Instance` and updates only the S3 asset and `/vixygrey-server/bundle/s3-uri`.
-  - UserData verifies the AWS CLI v2 `.sig` signature with `gpg --verify` before executing `/tmp/aws/install`.
+  - Modifying files under `host/` or updating `VixygreyAgentUrl`/`VixygreyAgentSha256` tags and running `cdk diff` shows zero replacement of `AWS::EC2::Instance`.
+  - A fresh instance boots to a working Phase 1 stack with **no AWS CLI installed** (`! command -v aws`).
+  - UserData fails closed if the downloaded `vixygrey-agent` binary checksum does not match `VixygreyAgentSha256`.
   - Re-running `/opt/vixygrey-server/host/bootstrap.sh` converges host configs and Quadlets idempotently without dropping active WireGuard sessions.
-
 #### `FR-INFRA-006`: Pre-Production Staging Support and IAM Identity Center Bedrock Governance
 - **Priority:** Should
 - **References:** SDS §2.1, §5.4; ADR-0004
@@ -100,6 +100,21 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **Acceptance Criteria:**
   - `npx cdk synth -c configFile=config.example.json` synthesizes cleanly with placeholder inputs.
   - The `BedrockInvoke` policy grants only `bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`, `bedrock:Converse`, and `bedrock:ConverseStream` on target inference-profile and foundation-model ARNs.
+
+#### `FR-HOST-001`: Rust Host Agent (`vixygrey-agent`) Replacing Host AWS CLI and `envsubst`
+- **Priority:** Must
+- **References:** SDS §3.1, §3.4, §5.1, §5.2; ADR-0018
+- **Description:** A single static Rust binary (`agent/`, compiled for `aarch64-unknown-linux-musl` with `rustls` only and zero OpenSSL dependency, using the AWS SDK for Rust) must execute all host-side AWS API calls, strict template rendering, host fact resolution, metric publishing, and alert notifications:
+  - `bundle fetch`: reads `/vixygrey-server/bundle/s3-uri` and `/vixygrey-server/bundle/sha256` from SSM, downloads the bundle from S3, verifies its SHA-256 checksum (failing closed on mismatch), and extracts atomically into `/opt/vixygrey-server/host`.
+  - `secrets render`: executes paginated recursive decrypted `GetParametersByPath /vixygrey-server`, renders templates through a **strict** template engine where every template declares an explicit variable allowlist and any undefined or non-allowlisted variable is a hard error, writes outputs atomically with explicit file mode/owner (`0600 root:root` for secrets), and writes `/etc/vixygrey-server/host.env`.
+  - `host facts`: resolves `PRIVATE_IP` (IMDSv2), `UPLINK_IFACE` (default IPv4 route), deterministic `/srv` EBS device path (`/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_...`), and `HOSTED_ZONE_ID`.
+  - `metric put`: publishes custom metrics to CloudWatch namespace `VixygreyServer` (backup heartbeat, disk usage).
+  - `notify`: posts structured alerts to ntfy loopback `http://127.0.0.1:2586/alerts` using the bearer token from rendered secrets.
+  All secret-bearing types in `agent/` must implement redacting `Debug` so secret values are never logged. CI must enforce `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo deny check`, `cargo audit`, and reproducible tagged `aarch64-unknown-linux-musl` releases.
+- **Acceptance Criteria:**
+  - Unit tests confirm a template referencing an undefined or non-allowlisted variable fails `secrets render` with a clear error and writes zero output files.
+  - Secret types format as `[REDACTED]` in `Debug` output and never appear in logs or error strings.
+  - `vixygrey-agent bundle fetch`, `secrets render`, `host facts`, `metric put`, and `notify` succeed on the ARM64 host without AWS CLI or `envsubst` installed.
 
 ---
 
@@ -174,19 +189,20 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - Every hostname in `serviceHostnames` resolves to `10.8.0.1` via `dig @10.8.0.1` and to `<EIP>` via `dig @1.1.1.1`.
   - Known ad/tracking domains queried against `10.8.0.1` return `0.0.0.0` or `NXDOMAIN`.
 
-#### `FR-NET-004`: Caddy TLS Termination and VPN-Gated Admin Routing
+#### `FR-NET-004`: Reverse Proxy TLS Termination and VPN-Gated Admin Routing
 - **Priority:** Must
-- **References:** SDS §4.3; ADR-0016
-- **Description:** Caddy must terminate TLS on `:80/tcp` and `:443/tcp` (TCP only; no UDP `443`) for all web hostnames using automated ACME certificates. Routing rules must enforce VPN-only (`remote_ip 10.8.0.0/24`) access for all admin interfaces and sensitive paths, returning HTTP `404` to non-VPN clients:
+- **References:** SDS §4.3, Appendix A; ADR-0016, ADR-0018
+- **Description:** The reverse proxy (currently Caddy; Ferron gated on passing all 10 PoC criteria in ADR-0018, with the non-active proxy documented as fallback in SDS Appendix A) must terminate TLS on `:80/tcp` and `:443/tcp` (TCP only; no UDP `443` unless Security Group, nftables, and `FR-INFRA-003` are updated together) for all web hostnames using automated ACME HTTP-01 certificates persisted under `/srv`. Client IP matching must derive strictly from the TCP peer (spoofed external `X-Forwarded-For` headers must never satisfy the VPN allowlist), while forwarding accurate client IP headers to upstreams. Routing rules must enforce VPN-only (`10.8.0.0/24`) access for all admin interfaces and sensitive paths, returning HTTP `404` to non-VPN clients:
   - `git.<domain>`: block `/admin*` and `/-/admin*` off-VPN; proxy public repo/web paths to `forgejo:3000`.
-  - `mail.<domain>`: allowlist only `/.well-known/*`, `/jmap*`, `/dav/*`, and `/auth/*` off-VPN (plus `/.well-known/caldav` and `/.well-known/carddav` redirects); restrict Stalwart web admin (`/admin*`, `/`) to `10.8.0.0/24`.
-  - `files.<domain>`: block `/web/admin*` and `/api/v2/*` off-VPN; allow public share links, WebDAV, and user web client.
+  - `mail.<domain>`: allowlist only `/.well-known/*`, `/jmap*`, `/dav/*`, and `/auth/*` off-VPN (plus `301` redirects from `/.well-known/caldav` and `/.well-known/carddav` to Stalwart DAV paths); restrict Stalwart web admin (`/admin*`, `/`) to `10.8.0.0/24`.
+  - `files.<domain>`: block `/web/admin*` and `/api/v2/*` off-VPN; route `/webdav*` to `sftpgo:8081` and allow public share links and user web client on `sftpgo:8080`.
   - `links.<domain>`: block `/admin*` (Django admin) off-VPN.
-  - `rss.<domain>`, `ntfy.<domain>`, `autoconfig.<domain>`, `photos.<domain>`, `albums.<domain>`, `photos-api.<domain>`: proxy to respective internal containers on `selfhosted.network`.
+  - `rss.<domain>`, `ntfy.<domain>` (including long-lived WebSocket/SSE streams >= 1 hour), `autoconfig.<domain>`, `photos.<domain>`, `albums.<domain>`, `photos-api.<domain>` (streaming uploads/downloads without whole-body buffering): proxy to respective internal containers on `selfhosted.network`.
+  The active reverse proxy configuration must be validated non-interactively in CI with a command that exits non-zero on error.
 - **Acceptance Criteria:**
-  - Off-VPN requests to `https://git.<domain>/-/admin`, `https://mail.<domain>/admin`, `https://files.<domain>/web/admin`, and `https://links.<domain>/admin/` return HTTP `404`.
+  - Off-VPN requests (including requests with spoofed `X-Forwarded-For: 10.8.0.3`) to `https://git.<domain>/-/admin`, `https://mail.<domain>/admin`, `https://files.<domain>/web/admin`, and `https://links.<domain>/admin/` return HTTP `404`.
   - On-VPN requests (sourced from `10.8.0.x` via split-horizon DNS and un-masqueraded `wg0` routing) to those same URLs return HTTP `200` or the application login redirect (`302`/`303`).
-
+  - CI validates the rendered proxy config cleanly and fails on syntax errors.
 ---
 
 ### 2.4 Application Services (`FR-SVC`)
@@ -295,20 +311,20 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - Attempting `aws s3api delete-object --bucket ${bucketPrefix}-ec2-backups --key <k> --version-id <v>` from the EC2 instance fails with an explicit deny error.
   - `aws ssm get-parameters-by-path --path /vixygrey-server --recursive --with-decryption` succeeds from the EC2 instance.
 
-#### `NFR-SEC-003`: Declarative Hardened Rootful Podman Quadlets with Digest Pinning
+#### `NFR-SEC-003`: Declarative Hardened Rootful Podman Quadlets, Digest Pinning, and OCI Runtime Policy
 - **Priority:** Must
-- **References:** SDS §4.1; ADR-0017
+- **References:** SDS §4.1; ADR-0017, ADR-0018
 - **Description:** Every container service must be defined as a rootful Podman 4.9 systemd Quadlet (`.container` / `.network` units only; never Docker) using fully-qualified, exact-version + `@sha256:<digest>` pinned image references updated solely via Renovate PRs (`AutoUpdate=registry` omitted; `podman-auto-update.timer` disabled). Each `.container` unit must set:
   - `NoNewPrivileges=true`
-  - `DropCapability=ALL` (adding back only minimal required capabilities; zero for rootless images such as Forgejo rootless)
+  - `DropCapability=ALL` (adding back only minimal required capabilities; zero for rootless images such as Forgejo rootless and SFTPGo)
   - `ReadOnly=true` where supported by the container image
   - `PodmanArgs=--memory=<budget>`
   - Volume mounts without SELinux `:Z` relabel flags (Ubuntu 24.04 uses AppArmor)
   - Evaluate and enable `UserNS=auto` where compatible with host volume UID mapping.
+  - **OCI Runtime (`ADR-0018` C4):** `crun` remains the Podman default runtime until `youki` (installed from `host/manifest/binaries.toml`) passes the Phase 5 7-day staging soak (`T5.7`) verifying systemd cgroup v2 support, security/memory enforcement, Renovate/Quadlet upgrade + rollback, and overhead parity. Once promoted via `/etc/containers/containers.conf` (`[engine] runtime = "youki"`), any service that misbehaves under `youki` receives a documented per-container `PodmanArgs=--runtime=crun` override.
 - **Acceptance Criteria:**
   - `/usr/libexec/podman/quadlet -dryrun` passes in CI for all rendered Quadlets.
-  - `podman inspect` on each running container confirms exact digest match, memory limits, `NoNewPrivileges`, and dropped capabilities.
-
+  - `podman inspect` on each running container confirms exact digest match, memory limits, `NoNewPrivileges`, dropped capabilities, and active OCI runtime.
 #### `NFR-SEC-004`: Authentication Abuse and Rate-Limiting Controls
 - **Priority:** Must
 - **References:** SDS §3.2, §4.6
@@ -319,6 +335,14 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
   - Stalwart Auto-ban configuration is active in the applied declarative plan.
   - Bursting new TCP connections to `<EIP>:22` beyond the limit triggers `nftables` rate limiting.
 
+#### `NFR-SEC-005`: Supply-Chain Verification for Non-Apt Host Binaries
+- **Priority:** Must
+- **References:** SDS §3.5; ADR-0018
+- **Description:** Every non-apt executable installed on the host (`rustic`, `youki`, `vixygrey-agent`, and any future standalone binary) must be pinned to an exact release version, target triple (`aarch64-unknown-linux-musl` or `aarch64-unknown-linux-gnu`), download URL, and SHA-256 digest in a single tracked manifest (`host/manifest/binaries.toml`). Host installation scripts must verify the SHA-256 digest before placing or executing any binary and must fail closed on any checksum mismatch or missing entry. Renovate (or an equivalent automated PR workflow) must track version bumps and update both version and SHA-256 via Pull Requests.
+- **Acceptance Criteria:**
+  - Zero unverified `curl | sh` or unpinned release downloads exist in UserData, `bootstrap.sh`, or `scripts/`.
+  - Corrupting a binary checksum in a test causes the installer to abort with non-zero exit code without writing to `/usr/local/bin/`.
+
 ---
 
 ### 3.2 Privacy and Log Hygiene (`NFR-PRIV`)
@@ -328,48 +352,47 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 - **References:** SDS §3.1, §4.3, §4.6
 - **Description:** Because logs are the primary source of personal metadata on a self-hosted gateway, retention and collection must be strictly minimized:
   - `systemd-journald` must cap disk usage (`SystemMaxUse=256M`) and retention (`MaxRetentionSec=14d`).
-  - Caddy HTTP access logs must be disabled by default (or have client IPs truncated/redacted if temporarily enabled for debugging).
+  - Reverse proxy HTTP access logs must be disabled by default (or have client IPs truncated/redacted if temporarily enabled for debugging).
   - Stalwart logging must log to container stdout (`Console` without ANSI colors) at `info`/`warn` level without logging message bodies or PII payloads.
 - **Acceptance Criteria:**
   - `/etc/systemd/journald.conf.d/10-vixygrey-server.conf` enforces `SystemMaxUse=256M` and `MaxRetentionSec=14d`.
-  - Caddy configuration omits access log recording on public routes.
-
+  - Active reverse proxy configuration omits access log recording on public routes.
 ---
 
 ### 3.3 Resource Budget and Capacity (`NFR-RES`)
 
 #### `NFR-RES-001`: 4 GiB Memory Footprint and Swap Safety Net
 - **Priority:** Must
-- **References:** SDS §3.1, §4.1; OVERVIEW §15.1
-- **Description:** Container memory caps must sum to approximately 2.3–2.4 GiB (`caddy` 64M, `stalwart` 384M, `forgejo` 384M, `sftpgo` 128M, `ente-museum` 192M, `ente-web` 96M, `postgres` 256M, `ntfy` 48M, `freshrss` 128M, `linkding` 192M, `syncthing` 192M, `blocky` 160M–256M measured in Phase 1), leaving > 1.2 GiB for page cache and burst alongside ~350 MB for the OS. `bootstrap.sh` must configure a 2 GiB swapfile (`/swapfile`, `vm.swappiness=10`) and a weekly `podman image prune` timer to keep the 20 GB root volume clean.
+- **References:** SDS §3.1, §4.1; OVERVIEW §15.1; ADR-0018
+- **Description:** Container memory caps must sum to approximately 2.3-2.4 GiB (reverse proxy `caddy`/`ferron` 64M, `stalwart` 384M, `forgejo` 384M, `sftpgo` 128M, `ente-museum` 192M, `ente-web` 96M, `postgres` 256M, `ntfy` 48M, `freshrss` 128M, `linkding` 192M, `syncthing` 192M, `blocky` 160M-256M measured in Phase 1; update proxy cap here if Ferron PoC requires more than 64M), leaving > 1.2 GiB for page cache and burst alongside ~350 MB for the OS. `bootstrap.sh` must configure a 2 GiB swapfile (`/swapfile`, `vm.swappiness=10`) and a weekly `podman image prune` timer to keep the 20 GB root volume clean.
 - **Acceptance Criteria:**
   - `free -m` on the running host shows 2 GiB of active swap and at least 800 MB of available memory under steady-state load with all 12 containers running.
-
 ---
 
 ### 3.4 Backup and Disaster Recovery (`NFR-BKP`)
 
-#### `NFR-BKP-001`: Nightly Application-Consistent Restic Backup to S3
+#### `NFR-BKP-001`: Nightly Application-Consistent `rustic` Backup to S3 with Independent `restic` Verification
 - **Priority:** Must
-- **References:** SDS §5.1
-- **Description:** `restic-backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`) must run `/usr/local/sbin/backup-to-s3.sh` with `set -Eeuo pipefail`, a `systemd-inhibit --what=shutdown` lock preventing unattended-upgrades reboots from interrupting pruning, and an `EXIT` trap guaranteeing safe cleanup. The backup job must:
-  1. Never auto-run `restic init` (repository initialization is an explicit one-time deploy step).
+- **References:** SDS §5.1; ADR-0018
+- **Description:** Tool-neutral `backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`) and `backup.service` must run `/usr/local/sbin/backup-to-s3.sh` with `set -Eeuo pipefail`, a `systemd-inhibit --what=shutdown` lock preventing unattended-upgrades reboots from interrupting pruning, and an `EXIT` trap guaranteeing safe cleanup (and restarting any stopped unit if applicable). The backup job must:
+  1. Never auto-run repository `init` (repository initialization is an explicit one-time deploy step).
   2. Create application-consistent dumps in `/srv/_dumps` (`sqlite3 .backup` for Forgejo, ntfy, FreshRSS, Linkding, SFTPGo, and Syncthing 2.x; `podman exec postgres pg_dumpall | zstd`; Stalwart 1.x built-in online RocksDB checkpoint backup to `/srv/_dumps/stalwart` with zero mail downtime) and `fsync`.
-  3. Run `restic backup /srv /etc/wireguard /etc/containers/systemd /etc/vixygrey-server --exclude-file=/etc/restic/excludes` (excluding live SQLite/RocksDB/Postgres files and `/etc/vixygrey-server/secrets/*`) to `s3:https://s3.us-west-2.amazonaws.com/${bucketPrefix}-ec2-backups`.
-  4. Enforce retention with `restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune`.
-  5. Execute `restic check --read-data-subset=5%` weekly.
-  6. Publish CloudWatch custom metric `VixygreyServer/BackupSuccess = 1` and send a low-priority ntfy notification to `http://127.0.0.1:2586/alerts` on success, or a high-priority notification on failure.
+  3. Run pinned `rustic` (installed via `host/manifest/binaries.toml`) with TOML profile `/etc/rustic/vixygrey-server.toml` (referencing `/etc/vixygrey-server/secrets/restic.password`, `0600 root:root`, sourced from SSM `/vixygrey-server/restic/password`) to back up `/srv`, `/etc/wireguard`, `/etc/containers/systemd`, and `/etc/vixygrey-server` (excluding live SQLite/RocksDB/Postgres files and `/etc/vixygrey-server/secrets/*`) to `${bucketPrefix}-ec2-backups` using IMDSv2 instance-profile credentials (zero static S3 keys).
+  4. Enforce retention via `rustic forget --prune` (`keep-daily = 7`, `keep-weekly = 4`, `keep-monthly = 6`).
+  5. Keep `restic` installed from Ubuntu apt as an independent second implementation and execute `restic check --read-data-subset=5%` weekly against the repository written by `rustic`. A failure in either tool raises a high-priority alert.
+  6. Publish CloudWatch custom metric `VixygreyServer/BackupSuccess = 1` via `vixygrey-agent metric put` and send a low-priority ntfy notification via `vixygrey-agent notify` (loopback `http://127.0.0.1:2586/alerts`) on success, or a high-priority notification on failure.
 - **Acceptance Criteria:**
-  - Manual invocation of `/usr/local/sbin/backup-to-s3.sh` completes with exit code `0`, creates a verified snapshot in `restic snapshots`, publishes `VixygreyServer/BackupSuccess`, and delivers the ntfy alert.
+  - A snapshot written by `rustic` is listed by `restic snapshots` and passes `restic check --read-data-subset=5%`.
+  - Manual invocation of `/usr/local/sbin/backup-to-s3.sh` completes with exit code `0`, publishes `VixygreyServer/BackupSuccess`, and delivers the ntfy alert without AWS CLI installed.
   - Simulating a mid-script failure leaves Stalwart running and delivers a high-priority failure alert to ntfy.
+  - `EC2-VixygreyServer-Role` remains denied object-version purge (`NFR-SEC-002`).
 
 #### `NFR-BKP-002`: RPO / RTO Targets and Mandatory Go-Live Bare-Metal Restore Drill
 - **Priority:** Must
-- **References:** SDS §5.1; OVERVIEW §10.1, §10.4
-- **Description:** The system must achieve an RPO of <= 24 hours for EBS-resident data, an RPO of ~0 (with 30-day version rollback) for S3-resident data, and an RTO of <= 2 hours for a full bare-metal restore onto a fresh EC2 instance. Because WireGuard keys and the Elastic IP are preserved in SSM and CDK respectively, restoring onto a replacement instance must require zero configuration changes on desktop or mobile clients. A full restore drill onto a fresh instance is a mandatory Phase 5 go-live gate (`T5.6`) and runs quarterly thereafter.
+- **References:** SDS §5.1; OVERVIEW §10.1, §10.4; ADR-0018
+- **Description:** The system must achieve an RPO of <= 24 hours for EBS-resident data, an RPO of ~0 (with 30-day version rollback) for S3-resident data, and an RTO of <= 2 hours for a full bare-metal restore onto a fresh EC2 instance. Because WireGuard keys and the Elastic IP are preserved in SSM and CDK respectively, restoring onto a replacement instance must require zero configuration changes on desktop or mobile clients. `docs/runbooks/restore.md` must document restoration with both `rustic` and `restic`. A full restore drill onto a fresh instance is a mandatory Phase 5 go-live gate (`T5.6`), and quarterly drills thereafter alternate between `rustic` and `restic`.
 - **Acceptance Criteria:**
-  - Go-live restore drill (`T5.6`) completes within 2 hours, and existing WireGuard peers, Git remotes, mail clients, and Ente apps reconnect without client-side edits.
-
+  - Full restore drills using `rustic` and using `restic` both complete within 2 hours, and existing WireGuard peers, Git remotes, mail clients, and Ente apps reconnect without client-side edits.
 ---
 
 ### 3.5 Patching, Time Sync, Monitoring, and Cost Control (`NFR-OPS`)
@@ -394,7 +417,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
     3. `CPUSurplusCreditsCharged` (triggers SNS)
     4. `VixygreyServer/BackupSuccess` missing data for > 26 hours (triggers SNS)
   - `MonitoringConstruct` must configure an Amazon Data Lifecycle Manager (DLM) policy snapshotting the `/srv` EBS data volume daily at `04:00 UTC` and retaining 7 snapshots.
-  - Host systemd units must wire `OnFailure=notify-ntfy@%n.service` (posting to `http://127.0.0.1:2586/alerts`), alongside host timers checking `/` and `/srv` disk usage (> 75% threshold) and TLS certificate expiration (< 14 days for Caddy and Stalwart).
+  - Host systemd units must wire `OnFailure=notify-ntfy@%n.service` (posting via `vixygrey-agent notify` to `http://127.0.0.1:2586/alerts`), alongside host timers checking `/` and `/srv` disk usage (> 75% threshold, publishing `VixygreyServer/DiskUsagePercent` via `vixygrey-agent metric put`) and TLS certificate expiration (< 14 days for the reverse proxy and Stalwart).
 - **Acceptance Criteria:**
   - All four CloudWatch alarms exist in `OK` state after initial backup completion.
   - Failing a monitored systemd unit triggers an alert message to ntfy `/alerts`.
@@ -415,7 +438,7 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 #### `NFR-OPS-004`: Authoritative Time Synchronization
 - **Priority:** Must
 - **References:** SDS §3.1
-- **Description:** The host must run `chrony` synchronized to the Amazon Time Sync Service (`169.254.169.123`, `prefer iburst minpoll 4 maxpoll 4`) to guarantee accurate clocks for TLS validation, ACME, DKIM/DMARC, WireGuard handshakes, and restic timestamps.
+- **Description:** The host must run `chrony` synchronized to the Amazon Time Sync Service (`169.254.169.123`, `prefer iburst minpoll 4 maxpoll 4`) to guarantee accurate clocks for TLS validation, ACME, DKIM/DMARC, WireGuard handshakes, and `rustic`/`restic` timestamps.
 - **Acceptance Criteria:**
   - `chronyc tracking` reports synchronized state locked to `169.254.169.123` with offset < 5 ms.
 
@@ -429,15 +452,16 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 | `FR-INFRA-002` | Single-AZ NAT-less IPv4 VPC + S3 Endpoint | §2.3 | ADR-0006 | CDK unit test + VPC route check |
 | `FR-INFRA-003` | Retained EIP + 8-port Security Group (TCP-only 443) | §2.3 | ADR-0006, ADR-0007 | `scripts/verify.sh` (`nmap`) |
 | `FR-INFRA-004` | `t4g.medium`, IMDSv2 hop=2, deterministic `/srv` volume | §2.7, §3.1 | ADR-0005, ADR-0008 | `scripts/verify.sh` (IMDS + `/dev/disk/by-id` mount) |
-| `FR-INFRA-005` | Constant UserData + PGP-verified CLI v2 + SSM bundle URI | §2.6, §2.7 | — | `cdk diff` zero-replace test + bootstrap idempotency |
+| `FR-INFRA-005` | Constant UserData + IMDSv2 agent tags + SSM bundle URI/SHA-256 (no AWS CLI) | §2.6, §2.7, §3.4 | ADR-0018 | `cdk diff` zero-replace test + `! command -v aws` |
 | `FR-INFRA-006` | Staging config support + `BedrockInvoke` IAM policy | §2.1, §5.4 | ADR-0004 | `cdk synth -c configFile=...` |
+| `FR-HOST-001` | Rust host agent (`vixygrey-agent`: bundle, strict render, facts, metrics, notify) | §3.1, §3.4 | ADR-0018 | Cargo unit tests + CI (`clippy`, `deny`, `audit`) + ARM64 boot |
 | `FR-STORAGE-001` | Four versioned primary S3 buckets (`bucketPrefix`) | §2.4 | ADR-0009 | CDK unit test + `aws s3api` checks |
 | `FR-STORAGE-002` | CORS on `${bucketPrefix}-ente-photos` | §2.4 | — | `curl -X OPTIONS` preflight check |
 | `FR-STORAGE-003` | Cross-region photo replication to `us-east-2` | §2.4 | ADR-0012 | Upload replication & delete-marker test |
 | `FR-NET-001` | WireGuard `10.8.0.0/24` + `.secrets/clients/` profiles | §3.3, §5.3 | ADR-0001 | `wg show` + peer ping + un-masqueraded Caddy check |
 | `FR-NET-002` | `nftables` DNAT `forward`, uplink-only NAT, netavark coexistence | §3.2 | ADR-0007, ADR-0016 | External connect + `systemctl reload nftables` + `ss -tulnp` |
 | `FR-NET-003` | Split-horizon DNS on Blocky from canonical `serviceHostnames` | §4.2 | ADR-0016 | `dig @10.8.0.1` vs `dig @1.1.1.1` for all hostnames |
-| `FR-NET-004` | Caddy TCP-only TLS & VPN-gated admin paths | §4.3 | ADR-0016 | Off-VPN (`404`) vs On-VPN (`200`/`302`) checks |
+| `FR-NET-004` | Reverse proxy (Caddy / gated Ferron PoC) TCP-only TLS & VPN-gated admin paths | §4.3, App. A | ADR-0016, ADR-0018 | Off-VPN (`404`, incl. spoofed XFF) vs On-VPN (`200`/`302`) |
 | `FR-SVC-001` | Forgejo rootless LTS + scoped deploy keys + branch protection | §4.4 | ADR-0007, ADR-0013..0015 | Deploy key clone/push + force-push rejection |
 | `FR-SVC-002` | Stalwart 1.x declarative plan + Route 53 DNS-01 + S3 + SES | §2.8, §4.6 | ADR-0002, ADR-0009 | External mail SPF/DKIM/DMARC + JMAP/DAV |
 | `FR-SVC-003` | SFTPGo on S3 via IMDSv2 | §4.7 | — | WebDAV upload + S3 object check |
@@ -448,13 +472,14 @@ Each requirement carries a stable identifier (`FR-*` for functional requirements
 | `FR-SVC-008` | Desktop Bedrock via IAM Identity Center | §2.7, §5.4 | ADR-0004 | `aws bedrock` call via desktop SSO |
 | `NFR-SEC-001` | Zero secrets/metadata in Git; SSM `/vixygrey-server/*` `0600` | §2.5, §5.3 | — | CI `gitleaks` + `check-privacy.sh` + host stat |
 | `NFR-SEC-002` | Explicit S3 `Deny` + dual SSM path ARN grant | §2.7 | — | Version-delete denial + `get-parameters-by-path` |
-| `NFR-SEC-003` | Hardened Podman Quadlets + exact digest pinning (Renovate) | §4.1 | ADR-0017 | CI `quadlet -dryrun` + `podman inspect` |
+| `NFR-SEC-003` | Hardened Podman Quadlets, digest pinning (Renovate), and `crun`/gated `youki` policy | §4.1 | ADR-0017, ADR-0018 | CI `quadlet -dryrun` + `podman inspect` + `T5.7` soak |
 | `NFR-SEC-004` | Stalwart Auto-ban + Forgejo SSH `nftables` rate limit | §3.2, §4.6 | — | Stalwart plan check + SSH burst test |
-| `NFR-PRIV-001` | Journald 14d/256M cap + Caddy access logs off | §3.1, §4.3 | — | Journald config + Caddyfile validation |
-| `NFR-RES-001` | 2.3–2.4 GB container cap sum + 2 GB swap | §3.1, §4.1 | — | `podman stats` + `free -m` check |
-| `NFR-BKP-001` | Nightly online dumps + `systemd-inhibit` + restic + loopback ntfy | §5.1 | — | `backup-to-s3.sh` run + failure-trap test |
-| `NFR-BKP-002` | RPO 24h / RTO <= 2h + mandatory go-live restore drill (`T5.6`) | §5.1 | — | Full bare-metal restore drill |
+| `NFR-SEC-005` | Pinned SHA-256 manifest (`host/manifest/binaries.toml`) fail-closed install | §3.5 | ADR-0018 | Checksum-mismatch fail-closed test + Renovate tracking |
+| `NFR-PRIV-001` | Journald 14d/256M cap + reverse proxy access logs off | §3.1, §4.3 | ADR-0018 | Journald config + proxy config validation |
+| `NFR-RES-001` | 2.3-2.4 GB container cap sum + 2 GB swap | §3.1, §4.1 | ADR-0018 | `podman stats` + `free -m` check |
+| `NFR-BKP-001` | Nightly online dumps + `rustic` TOML backup + weekly `restic check` + `backup.timer` | §5.1 | ADR-0018 | `backup-to-s3.sh` + `restic snapshots` + `restic check` |
+| `NFR-BKP-002` | RPO 24h / RTO <= 2h + alternating `rustic`/`restic` restore drills (`T5.6`) | §5.1 | ADR-0018 | Full bare-metal restore drill (both tools) |
 | `NFR-OPS-001` | `unattended-upgrades` (05:30 UTC) + Renovate PRs (no auto-update) | §3.1, §4.1 | ADR-0017 | Apt config + `podman-auto-update.timer` disabled |
-| `NFR-OPS-002` | CloudWatch alarms, DLM snapshots, loopback ntfy timers | §2.9, §5.2 | — | Alarm state + `OnFailure` trigger check |
+| `NFR-OPS-002` | CloudWatch alarms, DLM snapshots, `vixygrey-agent` ntfy/metric timers | §2.9, §5.2 | ADR-0018 | Alarm state + `OnFailure` trigger check |
 | `NFR-OPS-003` | Total cost, `UsageTypeGroup` egress, and Marketplace/AI Bedrock budgets | §2.10 | — | CDK budget assertion + AI budget verification |
 | `NFR-OPS-004` | Chrony locked to Amazon Time Sync `169.254.169.123` | §3.1 | — | `chronyc tracking` verification |

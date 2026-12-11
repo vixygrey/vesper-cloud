@@ -53,6 +53,7 @@ Replace a set of commercial cloud services with modular, open-source services th
 | Commercial VPN (partial) | **WireGuard** + **Blocky** | Trusted egress + DNS filtering, *not* anonymity |
 | Device sync | **Syncthing** | VPN-only |
 | Hosted AI coding tools | **Amazon Bedrock** from the desktop harness | |
+| Host cloud bootstrap / backups | **`vixygrey-agent`** (Rust) + **`rustic`** (Rust) + **`restic`** (verifier) | See `ADR-0018`; reverse proxy is Caddy (Ferron gated on PoC) |
 
 ### 1.3 Non-goals (v1)
 
@@ -333,7 +334,7 @@ All web services attach to `selfhosted.network` (rootful Podman bridge). Images 
 
 | Service | Image (pinned with `@sha256:...` via Renovate) | Hostname / bind | Internal port | Persistent data | DB | Consistent backup method | Admin exposure | Mem budget* |
 |---|---|---|---|---|---|---|---|---|
-| Caddy | `docker.io/library/caddy:<2.x-alpine>` | `:80/tcp`, `:443/tcp` (0.0.0.0) | — | `/srv/caddy/{data,config}` | — | file copy | n/a | 64 MB |
+| Reverse proxy (Caddy / gated Ferron PoC) | `docker.io/library/caddy:<2.x-alpine>` *(or pinned Ferron if PoC passes, ADR-0018)* | `:80/tcp`, `:443/tcp` (0.0.0.0) | — | `/srv/caddy/{data,config}` *(or `/srv/ferron`)* | — | file copy | n/a | 64 MB |
 | Stalwart | `docker.io/stalwartlabs/stalwart:<1.x>` | `mail.`; host `:25,:465,:587,:993` | 8080 | `/srv/stalwart` + S3 `${bucketPrefix}-mail-blobs` [D9] | RocksDB (embedded) | Built-in online RocksDB checkpoint backup; blobs protected by S3 versioning | VPN (Caddy policy) | 384 MB |
 | Forgejo | `codeberg.org/forgejo/forgejo:<15.x-rootless>` (LTS) | `git.`; host `<private-ip>:22 -> 2222` [D7] | 3000, 2222 | `/srv/forgejo` (incl. the secrets repo) | SQLite | `sqlite3 .backup` (**critical**: holds the secrets repo) | VPN | 384 MB |
 | SFTPGo | `docker.io/drakkan/sftpgo:<v2.x>` | `files.` | 8080 | `/srv/sftpgo` + S3 | SQLite (config) | `sqlite3 .backup` | VPN | 128 MB |
@@ -465,46 +466,44 @@ App mail:  Forgejo, Ente, SFTPGo ─► stalwart:587 (internal, per-app creds) �
 
 | Metric | Target |
 |---|---|
-| RPO (EBS-resident data) | 24 h (daily restic) |
+| RPO (EBS-resident data) | 24 h (daily `rustic` backup) |
 | RPO (S3-resident data) | ≈ 0 for loss; 30 days for undoing deletions or overwrites |
 | RTO (full host loss) | ≤ 2 h hands-on |
 
 ### 10.2 Layers
 
-1. **restic → S3** (daily, 03:15 UTC): application-consistent dumps plus `/srv` (excluding live DB files), `/etc/wireguard`, `/etc/containers/systemd`, `/etc/selfhost` (non-secret).
+1. **`rustic` → S3** (daily, 03:15 UTC, with weekly independent `restic check`): application-consistent dumps plus `/srv` (excluding live DB files), `/etc/wireguard`, `/etc/containers/systemd`, `/etc/vixygrey-server` (non-secret).
 2. **S3 versioning** on all buckets, with the instance denied version purge.
-3. **EBS snapshots** via Data Lifecycle Manager (optional, cheap; daily, keep 7) for fast whole-volume rollback.
+3. **EBS snapshots** via Data Lifecycle Manager (daily, keep 7) for fast whole-volume rollback.
 4. **Clients as replicas:** Git clones (including the secrets repo) and Syncthing peers.
 
 ### 10.3 Backup job — `/usr/local/sbin/backup-to-s3.sh`
 
 ```
 1. Pre-dump (to /srv/_dumps, then fsync):
-   - sqlite3 .backup for forgejo, ntfy (auth+cache), freshrss, linkding, sftpgo
+   - sqlite3 .backup for forgejo, ntfy (auth+cache), freshrss, linkding, sftpgo, syncthing
    - podman exec postgres pg_dumpall | zstd
-   - Stalwart: native export, or systemctl stop stalwart → snapshot → start
-2. restic backup /srv /etc/wireguard /etc/containers/systemd /etc/selfhost \
-        --exclude-file=/etc/restic/excludes   (live *.db, *.sqlite, RocksDB dirs, pgdata)
-3. restic forget --keep-daily 7 --keep-weekly 4 --keep-monthly 6 --prune
-4. restic check --read-data-subset=5%   (weekly)
-5. On success: PutMetricData SelfHost/BackupSuccess=1; ntfy POST /alerts (priority low)
-   On failure: ntfy POST /alerts (priority high); the missing heartbeat triggers the CloudWatch alarm
+   - Stalwart 1.x built-in online RocksDB checkpoint backup (zero downtime)
+2. rustic -P vixygrey-server backup   (uses /etc/rustic/vixygrey-server.toml; excludes live DBs & secrets)
+3. rustic -P vixygrey-server forget --prune   (keep 7 daily / 4 weekly / 6 monthly)
+4. restic check --read-data-subset=5%   (weekly independent second-implementation check)
+5. On success: vixygrey-agent metric put BackupSuccess 1; vixygrey-agent notify (priority low)
+   On failure: vixygrey-agent notify (priority high); missing heartbeat triggers CloudWatch alarm
 ```
 
-Repository: `s3:https://s3.<region>.amazonaws.com/<domain>-ec2-backups`. The runner unit is `restic-backup.service` and the schedule is `restic-backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`).
+Repository: `${bucketPrefix}-ec2-backups` (S3 Standard, IMDSv2 instance profile). The runner unit is tool-neutral `backup.service` and the schedule is `backup.timer` (`OnCalendar=*-*-* 03:15:00 UTC`, `Persistent=true`, `systemd-inhibit --what=shutdown`).
 
 ### 10.4 Bare-metal restore (outline; full procedure goes in `docs/runbooks/restore.md`)
 
 1. `cdk deploy` (or replace the instance). The EIP, buckets, data volume (if retained) and SSM parameters survive.
-2. Bootstrap installs packages, renders configs and secrets from SSM, and brings up WireGuard **with the original keys**, so clients reconnect with no changes.
+2. Constant UserData verifies and installs `vixygrey-agent`, fetches the host bundle, and runs `bootstrap.sh`, bringing up WireGuard **with the original keys**, so clients reconnect with no changes.
 3. Stop all Quadlet units.
-4. `restic restore latest --target /` for `/srv` and `/etc/*` paths.
-5. Load dumps: copy SQLite backups into place; `pg_restore`/`psql < dumpall`; import Stalwart.
+4. Restore `/srv` and `/etc/*` paths using `rustic restore` or `restic restore` (both tools share the repository format and are documented in `docs/runbooks/restore.md`).
+5. Load dumps: copy SQLite backups into place; `psql < dumpall`; restore Stalwart checkpoint.
 6. Start units in dependency order; run verification (§17.4).
 7. Confirm mail flow, push, sync, and a photo upload end to end.
 
-**Test cadence:** restore into a throwaway instance every quarter.
-
+**Test cadence:** mandatory go-live restore drill before production cutover, then quarterly into a throwaway instance alternating between `rustic` and `restic`.
 ---
 
 ## 11. Updates & Patching
@@ -512,12 +511,13 @@ Repository: `s3:https://s3.<region>.amazonaws.com/<domain>-ec2-backups`. The run
 | Layer | Mechanism | Policy |
 |---|---|---|
 | Host packages | `unattended-upgrades` | Security pocket; **auto-reboot 05:30 UTC** when required (backups hold a `systemd-inhibit` lock) |
-| Containers | Renovate PRs (ADR-0017) | Exact version + SHA256 digest pinning; `podman-auto-update.timer` disabled; deployed via PR + CI |
+| Containers | Renovate PRs (ADR-0017) | Exact version + SHA256 digest pinning; `podman-auto-update.timer` disabled; deployed via PR + CI; `crun` default until gated `youki` soak passes (ADR-0018) |
+| Non-apt host binaries | `host/manifest/binaries.toml` + Renovate PRs (`NFR-SEC-005`) | Pinned exact version + SHA-256 (`rustic`, `youki`, `vixygrey-agent`); fail closed on mismatch |
+| Rust host agent (`agent/`) | Cargo CI (`fmt`, `clippy`, `test`, `deny`, `audit`) + Renovate | Static `aarch64-unknown-linux-musl` GitHub release; delivered via IMDSv2 instance tags |
 | Major versions | Manual PR in this repo | Snapshot → bump tag/digest → deploy bundle → verify |
 | Forgejo | LTS track (`15.x-rootless` → v19 LTS in 2027) | Follow LTS only |
 | Ubuntu | 24.04 LTS | Plan the 26.04 move after its first point release |
 | CDK / Node / Actions deps | Renovate PRs | Weekly/monthly |
-
 ---
 
 ## 12. Monitoring & Alerting
@@ -648,22 +648,27 @@ Levers: a 1-year Compute Savings Plan (roughly a third off compute), keeping pho
 │   ├── cdk.json
 │   ├── package.json
 │   └── tsconfig.json
+├── agent/                       ← Rust host agent workspace (vixygrey-agent, aarch64-musl)
+│   ├── Cargo.toml
+│   └── src/                     (bundle fetch, strict secrets render, host facts, metric put, notify)
 ├── host/                        ← packaged as the config bundle
-│   ├── bootstrap.sh             (idempotent; renders templates from SSM)
-│   ├── nftables/selfhost.nft
-│   ├── sysctl/99-selfhost.conf
-│   ├── ssh/sshd_config.d/10-selfhost.conf
+│   ├── bootstrap.sh             (idempotent OS orchestration calling vixygrey-agent)
+│   ├── manifest/binaries.toml   (pinned ARM64 non-apt binaries + SHA-256: rustic, youki)
+│   ├── nftables/selfhost.nft.tmpl
+│   ├── sysctl/99-vixygrey-server.conf
+│   ├── ssh/sshd_config.d/10-vixygrey-server.conf
 │   ├── wireguard/wg0.conf.tmpl
 │   ├── quadlets/                (*.container, *.network)
 │   ├── config/
-│   │   ├── caddy/Caddyfile
-│   │   ├── blocky/config.yml
+│   │   ├── caddy/Caddyfile.tmpl *(or ferron/ferron.kdl.tmpl if PoC passes)*
+│   │   ├── blocky/config.yml.tmpl
+│   │   ├── rustic/vixygrey-server.toml.tmpl
 │   │   ├── ente/museum.yaml.tmpl
-│   │   ├── ntfy/server.yml
-│   │   ├── stalwart/config.toml.tmpl
+│   │   ├── ntfy/server.yml.tmpl
+│   │   ├── stalwart/{config.json,plan.ndjson.tmpl}
 │   │   └── …
-│   ├── systemd/                 (restic-backup.{service,timer}, notify-ntfy@.service, disk-check.timer)
-│   └── sbin/backup-to-s3.sh
+│   ├── systemd/                 (backup.{service,timer}, notify-ntfy@.service, disk-check/cert-check/podman-prune)
+│   └── sbin/                    (backup-to-s3.sh, install-manifest-binaries.sh, disk-check.sh, cert-check.sh)
 ├── clients/
 │   ├── desktop/                 (endpoint reference per protocol, WireGuard profiles, Bedrock SSO profile)
 │   └── mobile/                  (setup checklist: WireGuard, ntfy, Ente, Termux + secrets CLI)
@@ -746,7 +751,7 @@ Edit under `host/`, run `cdk deploy` (the asset hash changes), then trigger `boo
 
 ## 18. Decisions
 
-All settled 2026-12-10. Each has an ADR in [`specs/adr/`](./specs/adr/README.md) (ADR-0001 to ADR-0014, same order).
+All core D-list decisions settled 2026-12-10 (`ADR-0001` to `ADR-0014`). Post-D-list architecture records cover the Git-synced secret manager (`ADR-0015`), split-horizon DNS (`ADR-0016`), Renovate SHA256 digest pinning (`ADR-0017`), and Rust tooling adoption & gates (`ADR-0018`) in [`specs/adr/`](./specs/adr/README.md).
 
 | # | Decision | Outcome | Notes |
 |---|---|---|---|

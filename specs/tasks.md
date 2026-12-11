@@ -1,7 +1,7 @@
 # Implementation Task Plan
 
 - **Project:** `vixygrey-server`
-- **Status:** Phase 0.5 Complete; Ready for Phase 1 Implementation
+- **Status:** Phases 0, 0.5, 1, and 2 Complete; Phase 2.5 (ADR-0018 Rust Tooling) & Phases 3-5 Active
 - **Precedence:** Tracks execution order; implementation details follow [`specs/design.md`](./design.md) and acceptance criteria follow [`specs/requirements.md`](./requirements.md)
 - **Container Runtime:** Rootful **Podman 4.9** systemd Quadlets (never Docker)
 
@@ -12,30 +12,30 @@
 ```mermaid
 flowchart LR
     P0["Phase 0: Architecture, ADRs & Specs (Done)"] --> P05["Phase 0.5: CI, Pre-Commit & Renovate (Done)"]
-    P05 --> P1["Phase 1: CDK Core + A Records, Bootstrap, VPN, Blocky, Caddy, Forgejo, ntfy, Phase-1 Backup"]
-    P1 --> P2["Phase 2: Stalwart 1.x Mail/DAV, SES Relay & Mail DNS"]
-    P1 --> P3["Phase 3: SFTPGo, FreshRSS, Linkding, Syncthing 2.x"]
-    P2 --> P4["Phase 4: Ente Photos (Postgres, server, web) on S3"]
-    P3 --> P4
-    P4 --> P5["Phase 5: Full Restic Backups, Health Timers, Runbooks, Verify & Go-Live Restore Drill"]
+    P05 --> P1["Phase 1: CDK Core + A Records, Bootstrap, VPN, Blocky, Caddy, Forgejo, ntfy (Done)"]
+    P1 --> P2["Phase 2: Stalwart 1.x Mail/DAV, SES Relay & Mail DNS (Done)"]
+    P2 --> P25["Phase 2.5: Rust Tooling (Manifest, vixygrey-agent, rustic, Gated Ferron PoC)"]
+    P25 --> P3["Phase 3: SFTPGo, FreshRSS, Linkding, Syncthing 2.x"]
+    P3 --> P4["Phase 4: Ente Photos (Postgres, server, web) on S3"]
+    P4 --> P5["Phase 5: Health Timers, Runbooks, Verify, Restore Drill & Gated youki Soak"]
 ```
 
 | Phase | Milestone | Key Deliverables |
 |---|---|---|
-| **Phase 0** | Architecture, ADRs & Specs *(Completed)* | `OVERVIEW.md`, `specs/adr/0001-*.md` to `0017-*.md`, `specs/requirements.md`, `specs/design.md`, `AGENTS.md` |
-| **Phase 0.5** | Repository Guardrails *(Completed)* | GitHub Actions CI (`gitleaks`, privacy check, PR/commit lint, `shellcheck`/`shfmt`, `nft -c -f`, `caddy validate`, Podman `quadlet -dryrun`, CDK test/synth, markdown links), `.githooks/pre-commit`, `renovate.json`, GitHub secret scanning & push protection |
-| **Phase 1** | CDK Foundation, Public A Records, Host Bootstrap & Core Plane | `cdk/` multi-stack app (`VixygreyServerStack` + `VixygreyServerReplicaStack` + Route 53 A records), `scripts/gen-wireguard.sh`, `scripts/seed-secrets.sh`, `scripts/deploy-host.sh`, `host/bootstrap.sh`, Chrony, journald privacy cap, `nftables` DNAT `forward` + uplink-only NAT, WireGuard, Blocky, Caddy (TCP-only), Forgejo rootless LTS (scoped deploy keys), ntfy 2.x (declarative auth + loopback `127.0.0.1:2586`), Phase-1 Forgejo restic backup |
-| **Phase 2** | Mail, Calendar & Contacts | Mail DNS (`MX`, `SPF`, `DMARC`, `SRV`, SES Easy DKIM + `bounce.` MAIL FROM), Stalwart 1.x (`Init=true`, declarative `config.json` + `stalwart-cli apply` NDJSON plan, S3 `mail-blobs`, Route 53 DNS-01 ACME, SES `:587` relay, Auto-ban, built-in online RocksDB backup, app SMTP accounts) |
+| **Phase 0** | Architecture, ADRs & Specs *(Completed)* | `OVERVIEW.md`, `specs/adr/0001-*.md` to `0018-*.md`, `specs/requirements.md`, `specs/design.md`, `AGENTS.md` |
+| **Phase 0.5** | Repository Guardrails *(Completed)* | GitHub Actions CI (`gitleaks`, privacy check, PR/commit lint, `shellcheck`/`shfmt`, `nft -c -f`, proxy config lint, Podman `quadlet -dryrun`, CDK test/synth, markdown links), `.githooks/pre-commit`, `renovate.json`, GitHub secret scanning & push protection |
+| **Phase 1** | CDK Foundation, Public A Records, Host Bootstrap & Core Plane *(Completed)* | `cdk/` multi-stack app, `scripts/{gen-wireguard,seed-secrets,deploy-host}.sh`, `host/bootstrap.sh`, Chrony, journald privacy cap, `nftables` DNAT `forward` + uplink-only NAT, WireGuard, Blocky, Caddy (TCP-only), Forgejo rootless LTS, ntfy 2.x, Phase-1 backup |
+| **Phase 2** | Mail, Calendar & Contacts *(Completed)* | Mail DNS (`MX`, `SPF`, `DMARC`, `SRV`, RSA-2048 SES Easy DKIM + `bounce.` MAIL FROM), Stalwart 1.x (`--init`, RocksDB `config.json`, 11-op `plan.ndjson.tmpl`, S3 `mail-blobs`, Route 53 DNS-01 ACME, SES `:587` relay, Auto-ban, online RocksDB backup) |
+| **Phase 2.5** | Rust Tooling Adoption & Gated Proxy PoC *(ADR-0018)* | `host/manifest/binaries.toml` (`NFR-SEC-005`), `agent/` (`vixygrey-agent` static `aarch64-musl` + Cargo CI/audit/deny/release), zero-AWS-CLI CDK UserData + bootstrap migration, `rustic` TOML backups + `backup.{service,timer}` + independent weekly `restic check`, gated 10-criterion Ferron PoC |
 | **Phase 3** | Cloud Drive, Reader, Bookmarks & Sync | SFTPGo on S3 (`${bucketPrefix}-cloud-drive` via IMDSv2), FreshRSS (GReader API), Linkding, VPN-bound Syncthing 2.x (SQLite) |
 | **Phase 4** | End-to-End Encrypted Photos (Ente) | `postgres:16.15-alpine`, `ghcr.io/ente/server`, `ghcr.io/ente/web` (`ENTE_API_ORIGIN`), ADR-0003 IMDSv2 test + `Outcome` addendum, cross-region replication verification (`us-east-2`) |
-| **Phase 5** | Full Backups, Operations, Client Docs, Runbooks & Go-Live Drill | Full `backup-to-s3.sh` (`systemd-inhibit`, Stalwart online checkpoint, loopback ntfy alerts), health timers, `clients/`, `docs/runbooks/` (incl. lost-device & instance replacement), `scripts/verify.sh`, and mandatory go-live bare-metal restore drill (`T5.6`) |
-
+| **Phase 5** | Operations, Client Docs, Runbooks, Go-Live Drill & Gated `youki` Soak | Health timers (`vixygrey-agent`), `clients/`, `docs/runbooks/` (dual `rustic`/`restic` restore, lost-device, instance replacement), `scripts/verify.sh`, mandatory go-live restore drill (`T5.6`), and gated 7-day `youki` staging soak (`T5.7`) |
 ---
 
 ## Phase 0: Architecture Decisions and Specifications (Completed)
 
 - [x] **T0.1:** Settle architectural decisions D1 through D14 (`OVERVIEW.md §18`).
-- [x] **T0.2:** Author Architecture Decision Records ADR-0001 through ADR-0017 (`specs/adr/`).
+- [x] **T0.2:** Author Architecture Decision Records ADR-0001 through ADR-0018 (`specs/adr/`).
 - [x] **T0.3:** Author and review-remediate System Requirements Specification (`specs/requirements.md`).
 - [x] **T0.4:** Author and review-remediate System Design Specification (`specs/design.md`).
 
@@ -187,6 +187,54 @@ flowchart LR
 
 ---
 
+## Phase 2.5: Rust Tooling Adoption and Gated Proxy PoC (`ADR-0018`)
+
+- [ ] **T2.5.1: Implement Non-Apt Binary Supply-Chain Manifest, Fail-Closed Installer, and Renovate Tracking** (`#39`)
+  - **Files:** `host/manifest/binaries.toml`, `host/sbin/install-manifest-binaries.sh`, `renovate.json`
+  - **Traces:** `NFR-SEC-005`; SDS §3.5; ADR-0018
+  - **Work:**
+    - Create `host/manifest/binaries.toml` pinning exact version, ARM64 target triple, URL, SHA-256 digest, and `install_path` for `rustic` and `youki`.
+    - Implement `host/sbin/install-manifest-binaries.sh` verifying SHA-256 fail-closed before placing any binary into `/usr/local/bin/`.
+    - Extend `renovate.json` to track `host/manifest/binaries.toml` and `agent/` Cargo dependencies.
+  - **Verification:** `shellcheck -x`, `shfmt -d -i 2 -ci`, and checksum-mismatch negative test failing closed without writing to `/usr/local/bin/`.
+
+- [ ] **T2.5.2: Implement Rust Host Agent (`agent/`, `vixygrey-agent`), Cargo CI, and ARM64 Release Workflow** (`#40`)
+  - **Files:** `agent/Cargo.toml`, `agent/Cargo.lock`, `agent/deny.toml`, `agent/src/**`, `.github/workflows/ci.yml`, `.github/workflows/release-agent.yml`
+  - **Traces:** `FR-HOST-001`, `NFR-SEC-005`; SDS §3.4; ADR-0018
+  - **Work:**
+    - Implement static `aarch64-unknown-linux-musl` (`rustls` only, AWS SDK for Rust) CLI with subcommands `bundle fetch`, `secrets render` (strict per-template variable allowlist failing on any undefined/undeclared variable, atomic writes with explicit mode/owner), `host facts`, `metric put`, and `notify`.
+    - Implement redacting `Debug`/`Display` (`[REDACTED]`) for all secret types.
+    - Add Cargo CI job (`cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `cargo deny check`, `cargo audit`) and tagged reproducible ARM64 release workflow.
+  - **Verification:** Cargo unit tests (strict template errors + secret redaction) and all CI jobs green.
+
+- [ ] **T2.5.3: Migrate CDK UserData, `ConfigBundleConstruct`, `host/bootstrap.sh`, and `scripts/deploy-host.sh` to `vixygrey-agent`** (`#41`)
+  - **Files:** `cdk/lib/props.ts`, `cdk/config.example.json`, `cdk/lib/constructs/config-bundle.ts`, `cdk/lib/constructs/compute.ts`, `cdk/test/compute.test.ts`, `cdk/test/secrets-bundle-dns.test.ts`, `host/bootstrap.sh`, `scripts/deploy-host.sh`
+  - **Traces:** `FR-INFRA-005`, `FR-HOST-001`; SDS §2.6, §2.7, §3.1; ADR-0018
+  - **Work:**
+    - Publish `/vixygrey-server/bundle/sha256` alongside `/vixygrey-server/bundle/s3-uri` in `ConfigBundleConstruct`.
+    - Enable `instanceMetadataTags: 'enabled'` on LaunchTemplate, attach `VixygreyAgentUrl` and `VixygreyAgentSha256` instance tags, and switch constant UserData to download/verify `vixygrey-agent` with zero AWS CLI installed.
+    - Migrate `host/bootstrap.sh` and `scripts/deploy-host.sh` to invoke `vixygrey-agent bundle fetch`, `host facts`, `secrets render`, and `install-manifest-binaries.sh` (removing host AWS CLI and `envsubst`).
+  - **Verification:** CDK Jest assertions (constant UserData, zero `awscli`, metadata tags, bundle SHA-256) and ARM64 boot check (`! command -v aws`).
+
+- [ ] **T2.5.4: Migrate Nightly Backups from `restic` to `rustic` with Tool-Neutral `backup.timer` and Independent Weekly `restic check`** (`#42`)
+  - **Files:** `host/config/rustic/vixygrey-server.toml.tmpl`, `host/sbin/backup-to-s3.sh`, `host/systemd/backup.service`, `host/systemd/backup.timer`, `host/systemd/notify-ntfy@.service`, `host/bootstrap.sh`, `specs/adr/0018-rust-tooling.md`
+  - **Traces:** `NFR-BKP-001`; SDS §5.1, §5.2; ADR-0018
+  - **Work:**
+    - Render `/etc/rustic/vixygrey-server.toml` targeting `${BUCKET_PREFIX}-ec2-backups` via OpenDAL S3 IMDSv2 (verify no static keys required; record empirical outcome in `ADR-0018`).
+    - Migrate `backup-to-s3.sh` to `rustic backup` + `rustic forget --prune`, retain `restic` from apt for independent weekly `restic check --read-data-subset=5%`, and use `vixygrey-agent metric put` + `vixygrey-agent notify`.
+    - Replace `restic-backup.{service,timer}` with tool-neutral `backup.{service,timer}` and migrate `notify-ntfy@.service` to `vixygrey-agent notify`.
+  - **Verification:** `rustic` snapshot listed by `restic snapshots` and passes `restic check --read-data-subset=5%`.
+
+- [ ] **T2.5.5: Execute Gated Ferron Reverse Proxy PoC (10 Pass Criteria & Caddy Fallback Preservation)** (`#43`)
+  - **Files:** `specs/adr/0018-rust-tooling.md` (and if PoC passes: `host/quadlets/ferron.container`, `host/config/ferron/ferron.kdl.tmpl`, `.github/workflows/ci.yml`)
+  - **Traces:** `FR-NET-004`, `NFR-PRIV-001`, `NFR-RES-001`; SDS §4.3, Appendix A; ADR-0018
+  - **Work:**
+    - Test Ferron against all 10 PoC criteria in `ADR-0018` (per-host/per-path VPN allowlist, TCP-peer IP ignoring spoofed `X-Forwarded-For`, ACME HTTP-01 persistence, >= 1 h ntfy streams + unbuffered SFTPGo/Ente uploads, CalDAV/CardDAV `301`, HTTP/3 off, access logs off, CI validation exit code, official pinned ARM64 image, <= 64 MB RSS).
+    - Record evidence and outcome in `ADR-0018` `## Outcome`; promote Ferron + CI check only if all 10 pass (preserving Caddy in SDS Appendix A as fallback).
+  - **Verification:** Recorded `ADR-0018` PoC evidence and green CI config validation for the active proxy.
+
+---
+
 ## Phase 3: SFTPGo Cloud Drive, FreshRSS, Linkding, and Syncthing 2.x
 
 - [ ] **T3.1: Implement SFTPGo Quadlet and S3 Instance-Profile Configuration** (`#16`)
@@ -221,15 +269,15 @@ flowchart LR
 
 ---
 
-## Phase 5: Health Timers, Client Docs, Runbooks, Verification, and Mandatory Go-Live Restore Drill
+## Phase 5: Health Timers, Client Docs, Runbooks, Verification, Restore Drill, and Gated `youki` Soak
 
-- [ ] **T5.1: Implement Systemd Failure Alerting, Disk Check, Cert Check, and Podman Prune Units** (`#19`)
-  - **Files:** `host/systemd/notify-ntfy@.service`, `host/systemd/disk-check.{service,timer}`, `host/systemd/cert-check.{service,timer}`, `host/systemd/podman-prune.{service,timer}`, `host/sbin/disk-check.sh`, `host/sbin/cert-check.sh`
-  - **Traces:** `NFR-RES-001`, `NFR-OPS-001`, `NFR-OPS-002`; SDS §5.2
+- [ ] **T5.1: Implement Disk Check, Cert Check, and Podman Prune Units Using `vixygrey-agent`** (`#19`)
+  - **Files:** `host/systemd/disk-check.{service,timer}`, `host/systemd/cert-check.{service,timer}`, `host/systemd/podman-prune.{service,timer}`, `host/sbin/disk-check.sh`, `host/sbin/cert-check.sh`
+  - **Traces:** `NFR-RES-001`, `NFR-OPS-001`, `NFR-OPS-002`; SDS §5.2; ADR-0018
   - **Work:**
-    - Implement `notify-ntfy@.service` posting to `http://127.0.0.1:2586/alerts`.
-    - Implement `disk-check.sh` (> 75% `/` or `/srv`), `cert-check.sh` (< 14 days Caddy/Stalwart certs), and weekly `podman image prune -af`.
-  - **Verification:** `shellcheck` + manual trigger delivering an alert to ntfy `/alerts`.
+    - Implement `disk-check.sh` (> 75% `/` or `/srv`, alerting via `vixygrey-agent notify` and publishing `VixygreyServer/DiskUsagePercent` via `vixygrey-agent metric put`).
+    - Implement `cert-check.sh` (< 14 days remaining on reverse proxy `:443` and Stalwart `:993`, alerting via `vixygrey-agent notify`) and weekly `podman image prune -af`.
+  - **Verification:** `shellcheck -x`, `shfmt -d -i 2 -ci`, and manual trigger delivering an alert to ntfy `/alerts`.
 
 - [ ] **T5.2: Author Desktop and Mobile Client Reference Configurations** (`#20`)
   - **Files:** `clients/desktop/README.md`, `clients/desktop/ssh-secrets-config.example`, `clients/desktop/aws-sso-bedrock.ini.example`, `clients/desktop/bedrock-permission-set.json`, `clients/desktop/wg-split.conf.example`, `clients/desktop/wg-full.conf.example`, `clients/mobile/README.md`, `clients/mobile/termux-secrets-sync.md`
@@ -241,22 +289,22 @@ flowchart LR
 
 - [ ] **T5.3: Author Complete Operational Runbooks** (`#21`)
   - **Files:** `docs/runbooks/deploy.md`, `docs/runbooks/ses-production.md`, `docs/runbooks/restore.md`, `docs/runbooks/replace-instance.md`, `docs/runbooks/lost-device.md`, `docs/runbooks/upgrade-major.md`, `docs/runbooks/rotate-secrets.md`
-  - **Traces:** `FR-INFRA-004`, `NFR-BKP-002`, `NFR-SEC-001`, `NFR-OPS-001`, `NFR-OPS-003`; SDS §2.10, §5.1
+  - **Traces:** `FR-INFRA-004`, `NFR-BKP-002`, `NFR-SEC-001`, `NFR-SEC-005`, `NFR-OPS-001`, `NFR-OPS-003`; SDS §2.10, §5.1; ADR-0018
   - **Work:**
-    - `deploy.md`: first-time deploy, one-time `restic init`, AWS AI Cost Budget verification (with Organizations SCP hard-block if applicable), app admin verification, secrets repo deploy keys + non-exempt force-push branch protection.
+    - `deploy.md`: first-time deploy, one-time `rustic init` / `restic init`, AWS AI Cost Budget verification (with Organizations SCP hard-block if applicable), app admin verification, secrets repo deploy keys + non-exempt force-push branch protection.
     - `ses-production.md`: SES production access request, bounce/complaint alarms, DMARC warm-up (`p=none` -> `p=quarantine`), optional EIP rDNS.
-    - `restore.md`: bare-metal restore inside 2-hour RTO (including Stalwart `--restore-backup` and `us-east-2` photo replica recovery).
-    - `replace-instance.md`: deliberate instance replacement sequence (restic backup + DLM snapshot -> stop instance -> detach `/srv` -> deploy new instance -> attach `/srv` -> re-render Forgejo private IP drop-in).
+    - `restore.md`: bare-metal restore inside 2-hour RTO documenting **both `rustic` and `restic`** (alternated in quarterly drills), Stalwart `--restore-backup`, and `us-east-2` photo replica recovery.
+    - `replace-instance.md`: deliberate instance replacement sequence (`rustic` backup + DLM snapshot -> stop instance -> detach `/srv` -> deploy new instance -> attach `/srv` -> re-render Forgejo private IP drop-in).
     - `lost-device.md`: lost/compromised device response (revoke WireGuard peer, revoke Forgejo deploy key, rotate secret manager master key + rewrite Git history + re-clone on healthy devices).
-    - `upgrade-major.md`: pre-upgrade snapshot + restic backup, major tag/digest bump via PR, rollback.
+    - `upgrade-major.md`: pre-upgrade snapshot + `rustic` backup, major tag/digest or `host/manifest/binaries.toml` bump via PR, rollback.
     - `rotate-secrets.md`: annual SES SMTP & optional IAM user key rotation via `seed-secrets.sh --force` + `deploy-host.sh`.
   - **Verification:** Markdown link check + walkthrough against `specs/requirements.md` and `specs/design.md`.
 
 - [ ] **T5.4: Implement End-to-End Post-Deploy Verification Script (`scripts/verify.sh`)** (`#22`)
   - **Files:** `scripts/verify.sh`
-  - **Traces:** `FR-INFRA-003`, `FR-INFRA-004`, `FR-NET-002`, `FR-NET-003`, `FR-NET-004`, `FR-SVC-002`, `NFR-BKP-001`, `NFR-OPS-004`; SDS §5.3
+  - **Traces:** `FR-INFRA-003`, `FR-INFRA-004`, `FR-INFRA-005`, `FR-NET-002`, `FR-NET-003`, `FR-NET-004`, `FR-SVC-002`, `NFR-BKP-001`, `NFR-OPS-004`; SDS §5.3; ADR-0018
   - **Work:**
-    - Automate public DNS checks (`1.1.1.1`), split-horizon DNS checks (`10.8.0.1`) across all `serviceHostnames`, external `nmap` 8-port verification, `nftables` reload + container port check, off-VPN (`404`) vs on-VPN (`200`/`302`) admin checks, TLS expiry (> 14 d), Chrony sync (`169.254.169.123`), and CloudWatch `VixygreyServer/BackupSuccess` alarm check.
+    - Automate public DNS checks (`1.1.1.1`), split-horizon DNS checks (`10.8.0.1`) across all `serviceHostnames`, external `nmap` 8-port verification, `nftables` reload + container port check, off-VPN (`404`, including spoofed `X-Forwarded-For`) vs on-VPN (`200`/`302`) admin checks, TLS expiry (> 14 d), Chrony sync (`169.254.169.123`), `! command -v aws` on host, `rustic`/`restic` cross-check, and CloudWatch `VixygreyServer/BackupSuccess` alarm check.
   - **Verification:** `shellcheck scripts/verify.sh` and live execution green.
 
 - [ ] **T5.5: Production Cutover & Staging Validation** (`#23`)
@@ -265,9 +313,17 @@ flowchart LR
     - Run full deploy and `scripts/verify.sh` against staging (`cdk/config.staging.json`) or ARM test VM, then deploy production and verify all 12 containers + alarms green.
   - **Verification:** `scripts/verify.sh` exits `0` with all checks green.
 
-- [ ] **T5.6: Mandatory Go-Live Bare-Metal Restore Drill** (`#24`)
-  - **Traces:** `NFR-BKP-002`; OVERVIEW §1.4, §10.4
+- [ ] **T5.6: Mandatory Go-Live Bare-Metal Restore Drill (`rustic` and `restic`)** (`#24`)
+  - **Traces:** `NFR-BKP-002`; OVERVIEW §1.4, §10.4; ADR-0018
   - **Work:**
-    - Before trusting the box with primary production data and secrets, execute `docs/runbooks/restore.md` onto a fresh EC2 instance from a nightly restic snapshot.
+    - Before trusting the box with primary production data and secrets, execute `docs/runbooks/restore.md` onto a fresh EC2 instance from a nightly `rustic` snapshot, verifying restore procedures with both `rustic` and `restic`.
     - Confirm total restore time <= 2 hours and verify existing WireGuard clients, Forgejo secrets repo SSH, mail/JMAP, SFTPGo, and Ente reconnect without client edits.
-  - **Verification:** Recorded drill duration <= 2 h and `scripts/verify.sh` green on restored host.
+  - **Verification:** Recorded drill duration <= 2 h for both tools and `scripts/verify.sh` green on restored host.
+
+- [ ] **T5.7: Execute Gated `youki` OCI Container Runtime 7-Day Staging Soak** (`#44`)
+  - **Files:** `specs/adr/0018-rust-tooling.md` (and `host/containers/containers.conf` if promoted)
+  - **Traces:** `NFR-SEC-003`, `NFR-SEC-005`; SDS §4.1; ADR-0017, ADR-0018
+  - **Work:**
+    - Verify all 5 `ADR-0018` (C4) soak pass criteria on staging with all 12 services running: systemd cgroup v2 manager compatibility, `--memory`/`NoNewPrivileges`/`DropCapability=ALL`/`ReadOnly=true` enforcement, Renovate digest-pinned Quadlet upgrade + systemd rollback, 7-day stability with zero restart loops or extra OOMs, and startup/RSS overhead parity vs `crun`.
+    - Record empirical metrics in `ADR-0018` `## Outcome`; promote `/etc/containers/containers.conf` (`runtime = "youki"`) with per-container `PodmanArgs=--runtime=crun` overrides only if all 5 pass.
+  - **Verification:** Recorded 7-day soak report in `ADR-0018` `## Outcome`.
