@@ -1,0 +1,27 @@
+# Non-apt ARM64 host binary supply-chain manifest (NFR-SEC-005, ADR-0018).
+# Every non-apt executable installed by host/bootstrap.sh is pinned to an exact
+# release version, target triple, HTTPS URL, and 64-hex SHA-256 archive digest.
+# host/sbin/install-manifest-binaries.sh fails closed on any checksum mismatch.
+#
+# Note: vixygrey-agent itself is delivered via IMDSv2 EC2 instance tags
+# (VixygreyAgentUrl + VixygreyAgentSha256) prior to bundle extraction.
+
+[[binary]]
+name = "rustic"
+repo = "rustic-rs/rustic"
+version = "0.12.0"
+target = "aarch64-unknown-linux-musl"
+url = "https://github.com/rustic-rs/rustic/releases/download/v0.12.0/rustic-v0.12.0-aarch64-unknown-linux-musl.tar.gz"
+sha256 = "192d0701216edecba4d523b5ce0e1183b3904140791789ee4974bf70b41b483b"
+archive_member = "rustic"
+install_path = "/usr/local/bin/rustic"
+
+[[binary]]
+name = "youki"
+repo = "youki-dev/youki"
+version = "0.8.0"
+target = "aarch64-unknown-linux-musl"
+url = "https://github.com/youki-dev/youki/releases/download/v0.8.0/youki-0.8.0-aarch64-musl.tar.gz"
+sha256 = "b662e71d342e2e9d6e4ce385d15bc068743b39d112deb9c248fdbf6b91e13ee9"
+archive_member = "youki"
+install_path = "/usr/local/bin/youki"
