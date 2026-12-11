@@ -70,8 +70,14 @@ in
     globalConfig = ''
       auto_https disable_redirects
       grace_period 10s
+      log default {
+        output discard
+      }
       servers {
         protocols h1 h2
+        logs default {
+          level ERROR
+        }
       }
     '';
 
