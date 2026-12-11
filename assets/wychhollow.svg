@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="-64 -64 128 128" role="img" aria-labelledby="title">
+  <title id="title">Wychhollow</title>
+  <circle r="58" fill="#29192e" stroke="#d5a2dc" stroke-width="4"/>
+  <circle r="48" fill="none" stroke="#946d9b" stroke-dasharray="2 6" stroke-width="2"/>
+  <g transform="translate(0 14) scale(1.75)">
+    <path d="M-15 0C-15-15-8-22 0-22S15-15 15 0Z" fill="#f1afc7"/>
+    <path d="M-4 2-5 15H5L4 2Z" fill="#f3d9eb"/>
+    <circle cx="-6" cy="-12" r="2.4" fill="#29192e"/>
+    <circle cx="5" cy="-15" r="1.8" fill="#29192e"/>
+    <circle cx="8" cy="-7" r="1.6" fill="#29192e"/>
+  </g>
+</svg>

@@ -1,4 +1,6 @@
-# Self-Hosted Cloud, AI & Privacy Gateway on AWS — Project Overview
+# 🍄 Wychhollow — Project Overview
+
+*A hidden hollow for mail, photos, git, and DNS: a self-hosted cloud, AI, and privacy gateway on AWS.*
 
 > **Status:** Architecture Narrative (Rev 3). For normative implementation details, exact image versions/digests, paths, and acceptance criteria, see [`specs/design.md`](./specs/design.md) and [`specs/requirements.md`](./specs/requirements.md) (precedence defined in [`AGENTS.md`](./AGENTS.md) §5).
 > **Project / Host Identifiers:** `wychhollow` (SSM secrets prefix `/wychhollow/secrets/*`, non-identifying S3 `bucketPrefix` such as `vc-000000`); NixOS host **`wych`** (Dracula-Sakura theme from pinned `vixygrey-linux-setup` `theme/palette.json`).
