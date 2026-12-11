@@ -73,6 +73,10 @@ files.${DOMAIN_NAME} {
 		import vpn_only
 		reverse_proxy sftpgo:8080
 	}
+	@sftpgo_webdav path /webdav /webdav/*
+	handle @sftpgo_webdav {
+		reverse_proxy sftpgo:8081
+	}
 	handle {
 		reverse_proxy sftpgo:8080
 	}

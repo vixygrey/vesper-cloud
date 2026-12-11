@@ -1,0 +1,28 @@
+[Unit]
+Description=SFTPGo self-hosted cloud drive (WebClient and WebDAV backed by S3)
+Requires=selfhosted-network.service
+After=network-online.target selfhosted-network.service
+Wants=network-online.target
+OnFailure=notify-ntfy@%n.service
+
+[Container]
+ContainerName=sftpgo
+Image=docker.io/drakkan/sftpgo:v2.7.6@sha256:1edd28d80de2a008863fbfc58c8ff7db47b1b410bae48d4e6076192337809b11
+Network=selfhosted.network
+# Internal ports: :8080 (WebClient/WebAdmin/API) and :8081 (WebDAV at /webdav), proxied by Caddy.
+Environment=SFTPGO_CONFIG_FILE=/etc/sftpgo/sftpgo.json
+Environment=SFTPGO_DEFAULT_ADMIN_USERNAME=admin
+Environment=SFTPGO_LOG_LEVEL=warn
+EnvironmentFile=/etc/vixygrey-server/secrets/sftpgo.env
+Volume=/etc/vixygrey-server/config/sftpgo/sftpgo.json:/etc/sftpgo/sftpgo.json:ro
+Volume=/srv/sftpgo:/var/lib/sftpgo
+NoNewPrivileges=true
+DropCapability=ALL
+PodmanArgs=--memory=128m
+
+[Service]
+Restart=on-failure
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target
