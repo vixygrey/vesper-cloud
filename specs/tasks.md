@@ -74,7 +74,7 @@ flowchart LR
     - Implement `SelfhostConfig` in `cdk/lib/props.ts` with runtime validation for `bucketPrefix` (dot-free, non-identifying), `serviceHostnames` (canonical single source for Route 53 + Blocky), and `-c configFile=...` staging override support.
   - **Verification:** `cd cdk && npm test && npx tsc --noEmit`.
 
-- [ ] **T1.2: Implement `NetworkingConstruct` (Single-AZ VPC, S3 Endpoint, EIP, 8-Port Security Group)** (`#5`)
+- [x] **T1.2: Implement `NetworkingConstruct` (Single-AZ VPC, S3 Endpoint, EIP, 8-Port Security Group)** (`#5`)
   - **Files:** `cdk/lib/constructs/networking.ts`
   - **Traces:** `FR-INFRA-002`, `FR-INFRA-003`; SDS §2.3; ADR-0006, ADR-0007
   - **Work:**
