@@ -1,0 +1,31 @@
+#!/usr/bin/env node
+import * as cdk from 'aws-cdk-lib';
+import { loadConfig, PROJECT_NAME } from '../lib/props';
+
+const app = new cdk.App();
+
+const configFile = app.node.tryGetContext('configFile') as string | undefined;
+const config = loadConfig(configFile);
+
+const replicaStack = new cdk.Stack(app, 'VixygreyServerReplicaStack', {
+  env: {
+    account: config.accountId,
+    region: config.replicaRegion,
+  },
+  description: 'Cross-region S3 photo replica stack for vixygrey-server',
+});
+
+const mainStack = new cdk.Stack(app, 'VixygreyServerStack', {
+  env: {
+    account: config.accountId,
+    region: config.awsRegion,
+  },
+  description: 'Primary AWS infrastructure stack for vixygrey-server',
+});
+
+mainStack.addStackDependency(replicaStack);
+
+for (const stack of [replicaStack, mainStack]) {
+  cdk.Tags.of(stack).add('Project', PROJECT_NAME);
+  cdk.Tags.of(stack).add('ManagedBy', 'cdk');
+}

@@ -1,0 +1,49 @@
+{
+  "accountId": "123456789012",
+  "domainName": "example.com",
+  "bucketPrefix": "vg-000000",
+  "awsRegion": "us-west-2",
+  "sesRegion": "us-west-2",
+  "replicaRegion": "us-east-2",
+  "alertEmail": "admin@example.com",
+  "serviceHostnames": [
+    "mail",
+    "git",
+    "files",
+    "photos",
+    "photos-api",
+    "albums",
+    "ntfy",
+    "rss",
+    "links",
+    "autoconfig"
+  ],
+  "bedrockRegions": [
+    "us-west-2",
+    "us-east-1",
+    "us-east-2"
+  ],
+  "monthlyCostBudgetUsd": 50,
+  "monthlyBedrockBudgetUsd": 50,
+  "vpnPeers": [
+    {
+      "name": "phone",
+      "address": "10.8.0.2/32",
+      "publicKeySsmPath": "/vixygrey-server/wireguard/peer_phone_pubkey"
+    },
+    {
+      "name": "desktop",
+      "address": "10.8.0.3/32",
+      "publicKeySsmPath": "/vixygrey-server/wireguard/peer_desktop_pubkey"
+    },
+    {
+      "name": "spare",
+      "address": "10.8.0.4/32",
+      "publicKeySsmPath": "/vixygrey-server/wireguard/peer_spare_pubkey"
+    }
+  ],
+  "createEnteS3IamUser": false,
+  "createStalwartIamUsers": false,
+  "dmarcPolicy": "none",
+  "enableMailDnsRecords": false
+}

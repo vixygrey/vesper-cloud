@@ -66,7 +66,7 @@ flowchart LR
 
 ### 1.1 CDK Project Scaffolding and Multi-Stack Core
 
-- [ ] **T1.1: Initialize CDK TypeScript Project and Typed Configuration (with Staging Support)** (`#4`)
+- [x] **T1.1: Initialize CDK TypeScript Project and Typed Configuration (with Staging Support)** (`#4`)
   - **Files:** `cdk/package.json`, `cdk/tsconfig.json`, `cdk/cdk.json`, `cdk/config.example.json`, `cdk/lib/props.ts`
   - **Traces:** `FR-INFRA-001`, `FR-INFRA-006`, `NFR-SEC-001`; SDS §2.1
   - **Work:**
