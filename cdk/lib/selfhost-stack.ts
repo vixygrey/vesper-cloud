@@ -58,9 +58,10 @@ export class SelfhostStack extends cdk.Stack {
     });
     this.configBundle.grantRead(this.compute.role);
 
-    // Guarantee SSM bundle URI and host-env parameters exist before first-boot UserData runs.
+    // Guarantee SSM bundle URI, SHA-256, and host-env parameters exist before first-boot UserData runs.
     this.compute.instance.node.addDependency(
       this.configBundle.bundleUriParameter,
+      this.configBundle.bundleSha256Parameter,
       this.configBundle.hostEnvParameter,
     );
 
