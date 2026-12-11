@@ -2,7 +2,6 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    "docker:pinDigests",
     "helpers:pinGitHubActionDigests"
   ],
   "semanticCommits": "enabled",
@@ -12,30 +11,10 @@
   "schedule": [
     "before 06:00 on Monday"
   ],
-  "customManagers": [
-    {
-      "customType": "regex",
-      "description": "Track OCI container images pinned in Podman Quadlet .container units",
-      "managerFilePatterns": [
-        "/^host/quadlets/.*\\.container(\\.tmpl)?$/"
-      ],
-      "matchStrings": [
-        "Image=(?<depName>[^:\\s@]+):(?<currentValue>[^@\\s]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?"
-      ],
-      "datasourceTemplate": "docker"
-    },
-    {
-      "customType": "regex",
-      "description": "Track pinned non-apt host binaries in host/manifest/binaries.toml (NFR-SEC-005)",
-      "managerFilePatterns": [
-        "/^host/manifest/binaries\\.toml$/"
-      ],
-      "matchStrings": [
-        "repo = \"(?<depName>[^\"]+)\"\\nversion = \"(?<currentValue>[^\"]+)\""
-      ],
-      "datasourceTemplate": "github-releases",
-      "extractVersionTemplate": "^v?(?<version>.+)$"
-    }
+  "enabledManagers": [
+    "npm",
+    "cargo",
+    "github-actions"
   ],
   "packageRules": [
     {
@@ -50,7 +29,7 @@
       "groupName": "cdk-dependencies"
     },
     {
-      "description": "Group Rust host agent Cargo minor and patch updates",
+      "description": "Group Rust host crate Cargo minor and patch updates",
       "matchFileNames": [
         "agent/Cargo.toml"
       ],
@@ -59,27 +38,6 @@
         "patch"
       ],
       "groupName": "agent-cargo-dependencies"
-    },
-    {
-      "description": "Keep Forgejo on the v15 LTS track until deliberate major upgrade",
-      "matchPackageNames": [
-        "codeberg.org/forgejo/forgejo"
-      ],
-      "allowedVersions": "/^15\\./"
-    },
-    {
-      "description": "Keep PostgreSQL on major 16 until deliberate pg_upgrade",
-      "matchPackageNames": [
-        "docker.io/library/postgres"
-      ],
-      "allowedVersions": "/^16\\./"
-    },
-    {
-      "description": "Keep Stalwart on 1.x stable stream",
-      "matchPackageNames": [
-        "docker.io/stalwartlabs/stalwart"
-      ],
-      "allowedVersions": "/^v1\\./"
     },
     {
       "description": "Never auto-merge; every dependency update must pass CI and review",
