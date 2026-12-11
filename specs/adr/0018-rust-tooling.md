@@ -54,7 +54,7 @@ Adopt a Rust component only when all four conditions hold:
     1. Per-host, per-path IP allowlist returning `404` off-VPN (`not 10.8.0.0/24`) for admin paths on `git.`, `mail.`, `files.`, and `links.`, and public-path allowlist only on `mail.<domain>`.
     2. Client IP derived strictly from the TCP peer (spoofed `X-Forwarded-For` from the internet cannot satisfy `10.8.0.0/24`), with accurate forwarded headers to upstreams.
     3. Automated ACME HTTP-01 for every service hostname in `serviceHostnames`, persisting cert state under `/srv` across container restarts without re-issuance.
-    4. Long-lived WebSocket/SSE streams for `ntfy` (>= 1 hour without drop) and streaming large uploads/downloads to SFTPGo and Ente without whole-body memory buffering.
+    4. Long-lived WebSocket/SSE streams for `ntfy` (>= 1 hour without drop) and streaming large uploads/downloads to Ente without whole-body memory buffering *(SFTPGo removed per ADR-0019)*.
     5. Permanent redirects (`301`) for `/.well-known/caldav` and `/.well-known/carddav` to Stalwart DAV paths.
     6. HTTP/3 (UDP 443) disabled to match the 8-port TCP-only firewall policy (unless UDP 443 is explicitly opened across Security Group, nftables, and `FR-INFRA-003`).
     7. Access logging disabled or IP-truncated (`NFR-PRIV-001`).
