@@ -1,5 +1,6 @@
 import * as cdk from 'aws-cdk-lib';
 import { Construct } from 'constructs';
+import { ComputeConstruct } from './constructs/compute';
 import { ConfigBundleConstruct } from './constructs/config-bundle';
 import { DnsMailConstruct } from './constructs/dns-mail';
 import { NetworkingConstruct } from './constructs/networking';
@@ -9,6 +10,7 @@ import { SelfhostConfig } from './props';
 
 export interface SelfhostStackProps extends cdk.StackProps {
   readonly config: SelfhostConfig;
+  readonly hostDirPath?: string;
 }
 
 export class SelfhostStack extends cdk.Stack {
@@ -16,6 +18,7 @@ export class SelfhostStack extends cdk.Stack {
   public readonly storage: StorageConstruct;
   public readonly dnsMail: DnsMailConstruct;
   public readonly secrets: SecretsConstruct;
+  public readonly compute: ComputeConstruct;
   public readonly configBundle: ConfigBundleConstruct;
 
   constructor(scope: Construct, id: string, props: SelfhostStackProps) {
@@ -33,14 +36,39 @@ export class SelfhostStack extends cdk.Stack {
       entePhotosBucket: this.storage.entePhotosBucket,
       mailBlobsBucket: this.storage.mailBlobsBucket,
     });
+    this.compute = new ComputeConstruct(this, 'Compute', {
+      config: props.config,
+      vpc: this.networking.vpc,
+      securityGroup: this.networking.securityGroup,
+      eipAllocationId: this.networking.eip.attrAllocationId,
+      hostedZoneId: this.dnsMail.hostedZone.hostedZoneId,
+      primaryBuckets: this.storage.primaryBuckets,
+    });
     this.configBundle = new ConfigBundleConstruct(this, 'ConfigBundle', {
       config: props.config,
       hostedZoneId: this.dnsMail.hostedZone.hostedZoneId,
+      srvVolumeId: this.compute.dataVolume.volumeId,
+      hostDirPath: props.hostDirPath,
     });
+    this.configBundle.grantRead(this.compute.role);
+
+    // Guarantee SSM bundle URI and host-env parameters exist before first-boot UserData runs.
+    this.compute.instance.node.addDependency(
+      this.configBundle.bundleUriParameter,
+      this.configBundle.hostEnvParameter,
+    );
 
     new cdk.CfnOutput(this, 'ElasticIpAddress', {
       value: this.networking.eip.ref,
       description: 'Retained Elastic IP address for vixygrey-server',
+    });
+    new cdk.CfnOutput(this, 'InstanceId', {
+      value: this.compute.instance.ref,
+      description: 'EC2 instance ID for vixygrey-server',
+    });
+    new cdk.CfnOutput(this, 'SrvDataVolumeId', {
+      value: this.compute.dataVolume.volumeId,
+      description: 'Retained 40 GB gp3 /srv data volume ID',
     });
   }
 }
